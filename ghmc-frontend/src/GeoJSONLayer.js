@@ -15,28 +15,34 @@ function multiPolygonToPolygons(multiPolygon) {
   }));
 }
 
-const GeoJSONLayer = ({ url, styleOptions = {}, colorByZone = false }) => {
-  const [data, setData] = useState(null);
+const GeoJSONLayer = ({ url, data, styleOptions = {}, colorByZone = false }) => {
+  const [geoData, setGeoData] = useState(data || null);
 
+  // Only fetch if 'data' prop is not provided
   useEffect(() => {
+    if (data) {
+      setGeoData(data);
+      return;
+    }
+    if (!url) return;
+
     fetch(url)
       .then(response => {
         if (!response.ok) throw new Error("File not found");
         return response.json();
       })
-      .then(data => setData(data))
+      .then(fetchedData => setGeoData(fetchedData))
       .catch(error => console.error("Error loading GeoJSON:", error));
-  }, [url]);
+  }, [url, data]);
 
-  // Pre-defined array of distinct colors for Zones
+  // Pre-defined array of distinct colors for Zones (Fallback)
   const zoneColors = {
-    'Uppal': '#e6194b',
-    'LB Nagar': '#3cb44b',
-    'Secunderabad': '#4363d8',
-    'Central': '#f58231',
-    'South': '#911eb4',
-    'West': '#46f0f0',
-    'North': '#f032e6',
+    'Shamshabad': '#ec4899',
+    'Secunderabad': '#8b5cf6',
+    'Khairatabad': '#10b981',
+    'Rajendranagar': '#3b82f6',
+    'Golconda': '#f59e0b',
+    'Charminar': '#ef4444',
     'Default': '#808080'
   };
 
@@ -44,35 +50,44 @@ const GeoJSONLayer = ({ url, styleOptions = {}, colorByZone = false }) => {
     if (feature.properties) {
       let desc = feature.properties.Description || "";
       const getVal = (key) => {
-        const regex = new RegExp(`<td>${key}</td>\\s*<td>([^<]+)</td>`, "i");
+        const regex = new RegExp(`<td[^>]*>\\s*${key}\\s*<\\/td>\\s*<td[^>]*>\\s*([^<]+)\\s*<\\/td>`, "i");
         const match = desc.match(regex);
         return match ? match[1].trim() : null;
       };
 
       const wardName = getVal("Ward_Name") || feature.properties.Name || "Unknown Ward";
-      const zoneName = getVal("Zone_Name") || "Unknown Zone";
+      const zoneName = getVal("Zone_Name") || feature.properties.Zone_Name || "Unknown Zone";
 
       // Show a clean popup with Ward and Zone
       layer.bindPopup(`<b>Ward:</b> ${wardName}<br/><b>Zone:</b> ${zoneName}`);
 
+      // Store the original style to restore on mouseout
+      let originalStyle = {};
+      if (typeof styleOptions === 'function') {
+        originalStyle = styleOptions(feature);
+      } else {
+        originalStyle = styleOptions;
+      }
+
       layer.on({
         mouseover: (e) => {
-          const layer = e.target;
-          layer.setStyle({ weight: 3, color: '#333', fillOpacity: 0.5 });
+          const hoverLayer = e.target;
+          hoverLayer.setStyle({ weight: 3, color: '#333', fillOpacity: 0.6 });
+          if (hoverLayer.bringToFront) hoverLayer.bringToFront();
         },
         mouseout: (e) => {
-          const layer = e.target;
-          layer.setStyle(styleOptions);
+          const hoverLayer = e.target;
+          hoverLayer.setStyle(originalStyle);
         }
       });
     }
   };
 
-  if (!data) return null;
+  if (!geoData) return null;
 
   const processedData = {
-    ...data,
-    features: data.features.flatMap(feature =>
+    ...geoData,
+    features: geoData.features.flatMap(feature =>
       feature.geometry.type === 'MultiPolygon' ? multiPolygonToPolygons(feature) : [feature]
     )
   };
@@ -81,10 +96,15 @@ const GeoJSONLayer = ({ url, styleOptions = {}, colorByZone = false }) => {
     <GeoJSON
       data={processedData}
       style={(feature) => {
+        // 1. If styleOptions is a function, use it directly (Dynamic coloring from App.js)
+        if (typeof styleOptions === 'function') {
+          return styleOptions(feature);
+        }
+
+        // 2. Fallback to original colorByZone logic
         if (colorByZone) {
-          // Extract Zone Name to color the polygon
           let desc = feature.properties.Description || "";
-          const match = desc.match(/<td>Zone_Name<\/td>\s*<td>([^<]+)<\/td>/i);
+          const match = desc.match(/<td[^>]*>\s*Zone_Name\s*<\/td>\s*<td[^>]*>\s*([^<]+)\s*<\/td>/i);
           const zoneName = match ? match[1].trim() : "Default";
 
           return {
@@ -96,7 +116,7 @@ const GeoJSONLayer = ({ url, styleOptions = {}, colorByZone = false }) => {
           };
         }
 
-        // Default behavior (for the base wards layer)
+        // 3. Fallback to default behavior
         return {
           fillColor: 'transparent',
           fillOpacity: 0,

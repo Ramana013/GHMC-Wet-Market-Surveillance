@@ -1,0 +1,173 @@
+// src/constants.js
+
+export const COLUMN_ORDER = [
+  "record_id", "x1", "x2", "x2a", "x3", "x3a", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x12", "x13", "x13_mobile_no", "x14", "x15", "x15_mobile_no", "x16", "x17", "x18_latitude", "x18_longitude", "x19", "x20",
+  "a1", "a10", "a11", "a13", "a12", "a9", "e9", "e10", "e12", "e13", "h12", "h3", "h2", "h4", "h5", "h6", "i3", "i4", "m1", "m2", "a7", "b1", "b7", "b9", "c1", "c2", "c3", "c4", "c5", "c8", "c6", "c7", "c9", "c10", "e1", "e2", "e3", "e4", "e5", "e7", "e11", "g5", "g6", "b4", "b4a", "f1", "f2", "f3", "f5", "f6", "f10", "f11", "f12", "f15", "g2", "g3", "g10", "i2", "i7", "k3", "k4", "k5", "k6", "j3", "j4", "j5", "j6", "j7", "observe_remarks", "x11", "x11a", "x11b", "a8", "a8a", "b2", "b2a", "b3", "b5", "b8", "c12", "d5", "e6", "e8", "f4", "f7", "f8", "f9", "f9a", "f13", "g1", "g7", "g11", "h1", "h10", "h11", "i1", "i6", "i6a", "j1", "j2", "j8", "j13", "l6", "k1", "k1a", "k2", "k7", "ask_observe_remarks", "a2", "a3", "a4", "a5", "a6", "a6a", "d1", "d2", "d2a", "d3", "d4", "b6", "c11", "b10", "b11", "f14", "g4", "g4a", "g8", "g9", "h7", "h8", "h9", "h13", "h13a", "i5", "j9", "j10", "j11", "j12", "l3", "l3a", "l1", "l1a", "l2", "l2a", "l4", "l5", "m3", "final_remarks",
+  "assessment_end_time", "score_a10", "score_a11", "score_a12", "score_a9", "score_e9", "score_e10", "score_e12", "score_e13", "score_h12", "score_h3", "score_h2", "score_h4", "score_h5", "score_h6", "score_i3", "score_i4", "score_b1", "score_b7", "score_b9", "score_c1", "score_c2", "score_c3", "score_c4", "score_c5", "score_c8", "score_c6", "score_c7", "score_c9", "score_c10", "score_e1", "score_e2", "score_e3", "score_e4", "score_e5", "score_e7", "score_e11", "score_g5", "score_g6", "score_b4", "score_f2", "score_f3", "score_f5", "score_f6", "score_f10", "score_f11", "score_f12", "score_f15", "score_g2", "score_g3", "score_g10", "score_i2", "score_i7", "score_k3", "score_k4", "score_k5", "score_k6", "score_j3", "score_j4", "score_j5", "score_j6", "score_j7", "score_x11", "score_a8", "score_b2", "score_b5", "score_b8", "score_c12", "score_d5", "score_e6", "score_e8", "score_f4", "score_f7", "score_f8", "score_f9", "score_f13", "score_g1", "score_g7", "score_g11", "score_h1", "score_h10", "score_h11", "score_i1", "score_i6", "score_j1", "score_j2", "score_j8", "score_j13", "score_l6", "score_k1", "score_k2", "score_k7", "score_a5", "score_d1", "score_b6", "score_c11", "score_b10", "score_b11", "score_f14", "score_g4", "score_g8", "score_g9", "score_h7", "score_h8", "score_h9", "score_i5", "score_j9", "score_j10", "score_j11", "score_j12", "score_l3", "score_l1", "score_l2", "score_l4",
+  "pts_a", "max_a", "pct_a", "pts_b", "max_b", "pct_b", "pts_c", "max_c", "pct_c", "pts_d", "max_d", "pct_d", "pts_e", "max_e", "pct_e", "pts_f", "max_f", "pct_f", "pts_g", "max_g", "pct_g", "pts_h", "max_h", "pct_h", "pts_i", "max_i", "pct_i", "pts_j", "max_j", "pct_j", "pts_k", "max_k", "pct_k", "pts_l", "max_l", "pct_l", "risk_level_a", "risk_level_b", "risk_level_c", "risk_level_d", "risk_level_e", "risk_level_f", "risk_level_g", "risk_level_h", "risk_level_i", "risk_level_j", "risk_level_k", "risk_level_l", "wri", "overall_pct", "rf1", "rf2", "rf3", "rf4", "rf5", "rf6", "rf7", "rf8", "rf9", "rf10", "rf11", "rf12", "rf13", "rf14", "flag_count", "base_class", "class_step", "final_class", "action_priority"
+];
+
+export const FIELD_LABELS = {
+  "record_id": "Record ID", "x1": "1. Stall ID", "x2": "2. Enumerator ID", "x2a": "2.a. Other Enumerator", "x3": "3. Zonal officer", "x3a": "3.a. Other Zonal Officer", "x4": "4. Date of assessment", "x5": "5. Start time", "x6": "5. GHMC zone", "x7": "5. Circle", "x8": "5. Ward number", "x9": "5. Market / locality", "x10": "6. Site / shop name", "x12": "7. Owner name", "x13": "8. Owner contact", "x13_mobile_no": "8.a Mobile Error", "x14": "9. Respondent name", "x15": "10. Respondent contact", "x15_mobile_no": "10.a Mobile Error", "x16": "11. Shop address", "x17": "12. Shop area", "x18_latitude": "13. GPS Latitude", "x18_longitude": "13. GPS Longitude", "x19": "14. Stall photograph", "x20": "15. Total employees",
+  "a1": "16. Type of site", "a10": "17. Residential area", "a11": "18. Attached to school/hospital", "a13": "19. Livestock/vet nearby", "a12": "20. Drain/standing water", "a9": "21. Stall crowded", "e9": "22. Floors intact", "e10": "23. Walls intact", "e12": "24. Lighting adequate", "e13": "25. Ventilation adequate", "h12": "26. Visible animal waste", "h3": "27. Waste overflowing", "h2": "28. Waste leak-proof", "h4": "29. Waste storage separated", "h5": "30. Waste storage secured", "h6": "31. Waste storage cleanable", "i3": "32. Feral birds", "i4": "33. Stray dogs/cats", "m1": "34. Messages displayed", "m2": "35. Messages understandable", "a7": "36. Goods sold", "b1": "37. Live animals present", "b7": "38. Signs of illness", "b9": "39. Isolation area", "c1": "40. Different species same cage", "c2": "41. Cages intact", "c3": "42. Cages clean", "c4": "43. Holding area crowded", "c5": "44. Drinking water reachable", "c8": "45. Drinking water protected", "c6": "46. Feed accessible", "c7": "47. Feed protected", "c9": "48. Protected from sun", "c10": "49. Ventilation in holding", "e1": "50. Clean/dirty zones separated", "e2": "51. Live-animal holding separated", "e3": "52. Live animals physically separated", "e4": "53. Customers pass through holding", "e5": "54. Customers pass through slaughter", "e7": "55. Customers touch/feed", "e11": "56. Counters intact", "g5": "57. Waste/blood on counter", "g6": "58. Hanging structure clean", "b4": "59. Slaughtered species", "b4a": "59.a. Other species", "f1": "60. Secret observation slaughter", "f2": "61. Slaughter restricted", "f3": "62. Cutting separated", "f5": "63. Viscera contained", "f6": "64. Defeathering avoids contamination", "f10": "65. Carcasses protected from floor", "f11": "66. Carcasses protected from pests", "f12": "67. Meat protected", "f15": "68. Water kept from clean side", "g2": "69. Wash station functional", "g3": "70. Soap available", "g10": "71. Drains free", "i2": "72. Flies/cockroaches present", "i7": "73. Dead pests removed", "k3": "74. Fridge surfaces clean", "k4": "75. Utensils clean", "k5": "76. Meat in fridge covered", "k6": "77. Refrigeration functional", "j3": "78. Apron used", "j4": "79. Closed footwear used", "j5": "80. Face mask used", "j6": "81. Open wounds visible", "j7": "82. Wounds covered", "observe_remarks": "Observation - Notes", "x11": "83. GHMC TIN", "x11a": "83.a. Upload Picture of GHMC TIN", "x11b": "83.b. GHMC TIN Number", "a8": "84. Animal-related activities", "a8a": "84.a. Other activity", "b2": "85. Live species present", "b2a": "85.a. Other species", "b3": "86. Meat/carcass present", "b5": "87. GHMC inspection stamp", "b8": "88. Dead/injured animals seen", "c12": "89. Movement one way", "d5": "90. Date of arrival recorded", "e6": "91. Waste route crosses", "e8": "92. Eating/smoking restricted", "f4": "93. Blood contained", "f7": "94. Clean/dirty tools separate", "f8": "95. Knives cleaned", "f9": "96. Table cleaning frequency", "f9a": "96.a. Other cleaning", "f13": "97. Abnormal materials kept apart", "g1": "98. Wash station present", "g7": "99. Same brooms used", "g11": "100. Wastewater contained", "h1": "101. Waste containers covered", "h10": "102. Open burning", "h11": "103. Spill handling knowledge", "i1": "104. Rodent evidence", "i6": "105. Pesticides labelled", "i6a": "105.a. Colour code", "j1": "106. Handwashing moments", "j2": "107. Gloves used", "j8": "108. First aid available", "j13": "109. Medical certificate", "l6": "110. Vaccinated against zoonoses", "k1": "111. Unsold meat storage", "k1a": "111.a. Other storage", "k2": "112. Raw products separated", "k7": "113. Fridge temperature", "ask_observe_remarks": "Ask & Observation - Notes", "a2": "114. Days of operation", "a3": "115. Operating hours", "a4": "116. Busiest periods", "a5": "117. Trading overnight", "a6": "118. Activity increase seasons", "a6a": "119. Peak months", "d1": "120. Distinct suppliers", "d2": "121. Source of animals/meat", "d2a": "121.a. Other source", "d3": "122. Source location", "d4": "123. Intermediary involved", "b6": "124. Animals mixed", "c11": "125. Unsold animals kept duration", "b10": "126. Dead on arrival kept out", "b11": "127. Carcass disposal", "f14": "128. Condemned disposal", "g4": "129. Floor cleaning frequency", "g4a": "129.a. Other answer", "g8": "130. Disinfectant used", "g9": "131. Blood removed before disinfectant", "h7": "132. Dustbin emptied", "h8": "133. Authorised waste removal", "h9": "134. Municipal collector frequency", "h13": "135. Agency responsible", "h13a": "135.a. Other agency", "i5": "136. Pest control", "j9": "137. Action after cut/bite", "j10": "138. Aware of zoonoses", "j11": "139. Report when ill", "j12": "140. Shop managed if sick", "l3": "141. Whom to call", "l3a": "142. Specific contact", "l1": "143. Action if animals sick", "l1a": "144. Action and contact", "l2": "145. Unexplained deaths", "l2a": "145.a. Species and date", "l4": "146. Records of illness", "l5": "147. Veterinary in-charge", "m3": "148. Market association", "final_remarks": "Final - Notes",
+  "wri": "WRI Score", "overall_pct": "Overall %", "base_class": "Base Class", "final_class": "Final Class", "action_priority": "Action Priority"
+};
+
+const FIELD_CHOICES = {
+  "x2": {"1": "mohdsiraj", "2": "haadi_uddin20", "3": "manish_india", "4": "kaajpash", "5": "nagaraju1234", "6": "oyemahira00", "7": "bhavani5566", "8": "rathalavathsanthosh", "9": "mounika_shareindia", "10": "priyashareindia", "11": "esther_india", "12": "sirishareindia", "13": "sujithshareindia", "14": "azeemuddin", "15": "ranjith123", "16": "sampath06", "17": "sai_ganesh", "18": "bharath13", "19": "other"},
+  "x3": {"1": "Mohammed Nazeem", "2": "K. Murali Mohan", "3": "V. Kranthi Kumar", "4": "Other"},
+  "a1": {"1": "Tier 1: Slaughter site (slaughterhouse, slaughterhouse-attached market, or any stall", "2": "Tier 2: Wholesale market or cluster (5+ vendors), or poultry shop doing", "3": "Tier 3: Individual retail shop (including retail-only poultry)"},
+  "a10": {"1": "Yes (shares a wall/building with a dwelling, or opens onto a residential lane)", "2": "No"},
+  "a11": {"1": "School (attached to or inside it)", "2": "Hospital/health facility (attached to or inside it)", "3": "Food outlet within 7 m", "4": "None"},
+  "a13": {"1": "Livestock/poultry facility", "2": "Veterinary facility", "3": "Transport hub", "4": "None"},
+  "a12": {"1": "Open drain", "2": "Standing water", "3": "Closed drain", "4": "None"},
+  "a9": {"1": "Yes (5 or more customers at once)", "2": "No"},
+  "e9": {"1": "Yes (smooth, non-absorbent, no cracks)", "2": "Partial (minor cracks or absorbent patches)", "3": "No (broken, bare earth or absorbent)"},
+  "e10": {"1": "Yes", "2": "Partial", "3": "No", "4": "N/A (no walls or partitions)"},
+  "e12": {"1": "Adequate", "2": "Partial", "3": "Poor"},
+  "e13": {"1": "Adequate (open-air, or open on one full side, or fan/exhaust, or vents/windows)", "2": "Not adequate"},
+  "h12": {"1": "Yes (heavy or clearly dumped)", "2": "Partial (small traces)", "3": "No"},
+  "h3": {"1": "Yes (above the rim or spilling, or waste on floor with no container)", "2": "No"},
+  "h2": {"1": "Yes (No, leakage)", "2": "No (Leaking or No container)"},
+  "h4": {"1": "Yes", "2": "Partial (some separation, no barrier)", "3": "No (or no separate spot)"},
+  "h5": {"1": "Yes (enclosed, fenced or covered)", "2": "Partial", "3": "No (open to public/animals, or no area)"},
+  "h6": {"1": "Yes (hard, non-absorbent, washable)", "2": "No (bare soil, absorbent, broken, or no area)"},
+  "i3": {"1": "Yes (seen entering or feeding)", "2": "Sometimes (nearby but not entering, or vendor says it happens)", "3": "No"},
+  "i4": {"1": "Yes (seen entering or feeding)", "2": "Sometimes (nearby but not entering, or vendor says it happens)", "3": "No"},
+  "m1": {"1": "Hand-hygiene", "2": "avoiding Animal contact", "3": "Safe Food-handling", "4": "Reporting / Alert Contact"},
+  "m2": {"1": "Yes", "2": "Partial", "3": "No"},
+  "a7": {"1": "Slaughtered domesticated animals/products only", "2": "Live domesticated animals only", "3": "Live and slaughtered both"},
+  "b1": {"1": "Yes", "2": "No"},
+  "b7": {"1": "Yes", "2": "No"},
+  "b9": {"1": "Yes (separate space/barrier away from sale stock)", "2": "Partial (separate cage in the same cage set)", "3": "No"},
+  "c1": {"1": "Yes", "2": "No"},
+  "c2": {"1": "Yes", "2": "Partial (damaged, but animals can't escape or get hurt)", "3": "No (animals can escape or get hurt)"},
+  "c3": {"1": "Yes (no faeces, urine or feathers built up)", "2": "Partial (some cages)", "3": "No (Most Cages)"},
+  "c4": {"1": "Yes (animals can't stand, turn and lie down, or birds can't spread wings, without being pressed together)", "2": "No"},
+  "c5": {"1": "Yes (every cage/pen)", "2": "Partial (Some)", "3": "No"},
+  "c8": {"1": "Yes (placed or covered so droppings can't fall in, and water looks clean)", "2": "Partial", "3": "No"},
+  "c6": {"1": "Yes", "2": "No", "3": "N/A (no feed given and animals not held beyond the same day)"},
+  "c7": {"1": "Yes", "2": "Partial", "3": "No", "4": "N/A (No feed present)"},
+  "c9": {"1": "Yes", "2": "Partial (Some Animals Shaded)", "3": "No"},
+  "c10": {"1": "Adequate (open-air, or open on one full side, or fan/exhaust, or vents/windows)", "2": "Not adequate"},
+  "e1": {"1": "Yes (Physical Barrier)", "2": "Partial (a mark, counter edge or distance, no barrier)", "3": "No"},
+  "e2": {"1": "Yes", "2": "Partial (a mark, counter edge or distance, no barrier)", "3": "N/A (no slaughter or dressing)", "4": "N/A (no meat present)"},
+  "e3": {"1": "Yes (Physical Barrier)", "2": "Partial (a mark, counter edge or distance, no barrier)", "3": "No", "4": "N/A (no meat present)"},
+  "e4": {"1": "Yes (cages on the walkway, or no barrier, e.g. hens caged in front of shop)", "2": "Sometimes (cages at side/inside, but customers enter to choose)", "3": "No (behind shutter, door, partition or counter)"},
+  "e5": {"1": "Yes", "2": "Sometimes", "3": "No", "4": "N/A (no slaughter or dressing)"},
+  "e7": {"1": "Yes", "2": "Restricted (only vendor handles, but within arm's reach)", "3": "No (out of reach)"},
+  "e11": {"1": "Yes", "2": "Partial", "3": "No (deep grooves, cracks or damage)", "4": "N/A (no counter or cutting surface)"},
+  "g5": {"1": "Yes", "2": "No"},
+  "g6": {"1": "Yes (no visible blood, tissue or residue)", "2": "No", "3": "N/A (no hanging/display structure, e.g. live birds only)"},
+  "b4": {"1": "Poultry (chicken, hen, ducks, quail, turkey)", "2": "Goat", "3": "Sheep", "4": "Cattle/buffalo", "5": "Pig", "6": "Fish (only if sold with other animals)", "7": "Other"},
+  "f1": {"1": "Yes", "2": "No", "3": "Could not determine"},
+  "f2": {"1": "Yes", "2": "No"},
+  "f3": {"1": "Yes (more than 3 m apart, or a barrier)", "2": "No", "3": "N/A (no cutting)"},
+  "f5": {"1": "Contained", "2": "Partly contained", "3": "Uncontrolled"},
+  "f6": {"1": "Yes (none reaches sales area)", "2": "Partial (spreads beyond work area, not into sales)", "3": "No", "4": "N/A (no defeathering)"},
+  "f10": {"1": "Yes (all on hooks/rail or raised table/tray)", "2": "No (any on the floor or ground)", "3": "N/A (no carcass)"},
+  "f11": {"1": "Yes (covered, behind glass/mesh, or under cloth/curtain)", "2": "Partial (some covered)", "3": "No (flies on meat, or open to birds, dogs or rodents)", "4": "N/A (no carcass)"},
+  "f12": {"1": "Yes", "2": "Partial", "3": "No", "4": "N/A (none present)"},
+  "f15": {"1": "Yes", "2": "Partial (wet patches reach the barricade)", "3": "No (water crosses and wets customer side)", "4": "N/A (no slaughter or cutting)"},
+  "g2": {"1": "Yes (tap runs, or container holds water)", "2": "No"},
+  "g3": {"1": "Available", "2": "Partial (container empty, or vendor says not always there)", "3": "Absent"},
+  "g10": {"1": "Yes", "2": "Partial", "3": "No", "4": "N/A(no drain)"},
+  "i2": {"1": "None", "2": "Some (a few insects)", "3": "Heavy (clusters on meat, waste, blood or drains)"},
+  "i7": {"1": "Yes", "2": "No(seen exposed)"},
+  "k3": {"1": "Yes", "2": "Partial", "3": "No", "4": "None"},
+  "k4": {"1": "Yes", "2": "Partial", "3": "No"},
+  "k5": {"1": "Protected", "2": "Partial", "3": "Exposed"},
+  "k6": {"1": "Functional (running and cold, or ice around meat)", "2": "Marginal (running but not cold, mostly melted ice, or door not sealing)", "3": "Absent or not working"},
+  "j3": {"1": "Appropriate (clean apron/clothing)", "2": "Inconsistent (some workers, or soiled)", "3": "Not used"},
+  "j4": {"1": "Appropriate", "2": "Inconsistent", "3": "Not used (open sandals or barefoot in wet area)"},
+  "j5": {"1": "Appropriate", "2": "Inconsistent", "3": "Not used"},
+  "j6": {"1": "Yes", "2": "No"},
+  "j7": {"1": "Yes (securely covered)", "2": "No"},
+  "x11": {"1": "Valid and shown", "2": "Expired/not renewed, shown", "3": "Not shown, or none"},
+  "a8": {"1": "Slaughter/killing", "2": "Live holding only", "3": "Carcass cutting only", "4": "Other (specify)"},
+  "b2": {"1": "Poultry (chicken, hen, ducks, quail, turkey)", "2": "Goat", "3": "Sheep", "4": "Cattle/buffalo", "5": "Pig", "6": "Fish (only if sold with other animals)", "7": "Others (specify)"},
+  "b3": {"1": "Yes", "2": "No"},
+  "b5": {"1": "Yes", "2": "Partial", "3": "No"},
+  "b8": {"1": "None", "2": "Yes, vendor says heat or transport stress", "3": "Yes, other cause or unknown"},
+  "c12": {"1": "Yes", "2": "No"},
+  "d5": {"1": "Yes (bill, challan, slip or notebook entry seen, with arrival date and source)", "2": "Partial (informal notes only, or date without source)", "3": "No"},
+  "e6": {"1": "No", "2": "Sometimes", "3": "Yes"},
+  "e8": {"1": "Yes (none seen, and a sign/rule exists)", "2": "Sometimes (rule exists but behaviour seen, or none seen but no rule)", "3": "No (behaviour seen and no rule)", "4": "N/A (no live animals and no slaughter)"},
+  "f4": {"1": "Contained", "2": "Partly contained", "3": "Uncontrolled"},
+  "f7": {"1": "Yes", "2": "No", "3": "N/A (no slaughter or cutting)"},
+  "f8": {"1": "Yes", "2": "Sometimes", "3": "No", "4": "N/A (no slaughter or cutting)"},
+  "f9": {"1": "After every animal or batch", "2": "Twice daily", "3": "Once daily", "4": "Less than once daily"},
+  "f13": {"1": "Yes (separate container, not sold)", "2": "Partial (set aside but within reach of edible stock)", "3": "No (mixed in, or none set aside)", "4": "N/A (none present)"},
+  "g1": {"1": "Yes (fixed tap/water point with basin or drained area, within 5 m)", "2": "Partial (improvised: bucket/jug/drum, no tap or drain, or tap used for other purposes)", "3": "No (nothing within 5 m)"},
+  "g7": {"1": "Yes (same tool on both sides, or no separate tools)", "2": "No (separate or marked tools)"},
+  "g11": {"1": "Yes (into a drain or sump)", "2": "Partial", "3": "No (onto floor, street or open soil)"},
+  "h1": {"1": "Yes (every container covered)", "2": "No (any open, or no container)"},
+  "h10": {"1": "Yes", "2": "No"},
+  "h11": {"1": "Yes (worker can describe/show steps, and materials are at hand)", "2": "Partial (only one of the two)", "3": "No"},
+  "i1": {"1": "None", "2": "Some (old droppings, gnaw marks or nests)", "3": "Active (live rodents or fresh droppings)"},
+  "i6": {"1": "Yes", "2": "Partial", "3": "No", "4": "N/A (none kept)"},
+  "i6a": {"1": "Red", "2": "Yellow", "3": "Green"},
+  "j1": {"1": "After handling animals or raw meat", "2": "After waste handling", "3": "Before eating"},
+  "j2": {"1": "After handling animals or raw meat", "2": "Appropriate", "3": "Inconsistent"},
+  "j8": {"1": "Yes (kit seen and reachable)", "2": "No"},
+  "j13": {"1": "Yes (seen, valid within 6 months)", "2": "No"},
+  "l6": {"1": "Yes (seen, valid within 6 months)", "2": "No"},
+  "k1": {"1": "Stored in fridge or ice", "2": "Discarded", "3": "Stored without fridge or ice", "4": "Other (specify)"},
+  "k2": {"1": "Yes", "2": "No"},
+  "k7": {"1": "At or below 4 °C", "2": "Above 4 °C", "3": "Cannot verify"},
+  "a2": {"1": "All Days", "2": "Monday", "3": "Tuesday", "4": "Wednesday", "5": "Thursday", "6": "Friday", "7": "Saturday", "8": "Sunday"},
+  "a4": {"1": "04:00 to 06:00", "2": "06:00 to 12:00", "3": "12:00 to 18:00", "4": "18:00 to 22:00"},
+  "a5": {"1": "Yes", "2": "No"},
+  "a6": {"1": "Yes", "2": "No"},
+  "a6a": {"1": "January", "2": "February", "3": "March", "4": "April", "5": "May", "6": "June", "7": "july", "8": "August", "9": "September", "10": "October", "11": "November", "12": "December"},
+  "d1": {"1": "1", "2": "2 to 3", "3": "4 or more", "4": "Unknown"},
+  "d2": {"1": "Animal market (owner buys live)", "2": "Approved slaughterhouse (carcass brought in)", "3": "Trader/agent", "4": "Directly from farm", "5": "Own slaughter", "6": "Other (specify)"},
+  "d4": {"1": "Yes", "2": "No", "3": "Unknown"},
+  "b6": {"1": "Yes", "2": "No", "3": "Unknown"},
+  "c11": {"1": "Same day, not overnight", "2": "1 to 2 nights", "3": "3 or more nights"},
+  "b10": {"1": "Yes", "2": "Sometimes", "3": "No"},
+  "b11": {"1": "Rendering, incineration or deep burial", "2": "Municipal/GHMC waste collection", "3": "Open dumping, drain, open burning, or sold/given away"},
+  "f14": {"1": "Rendering, incineration or deep burial", "2": "Municipal/GHMC waste collection", "3": "Open dumping, drain, open burning, or sold/given away"},
+  "g4": {"1": "Twice or more daily", "2": "Once daily", "3": "Less than once daily"},
+  "g8": {"1": "Yes", "2": "No"},
+  "g9": {"1": "Yes", "2": "No", "3": "N/A (no disinfectant used)"},
+  "h7": {"1": "Twice or more daily", "2": "Once daily", "3": "Every alternate day or less often, or irregularly"},
+  "h8": {"1": "Yes (GHMC vehicle/sanitation worker, or licensed contractor)", "2": "No", "3": "Unknown"},
+  "h9": {"1": "Twice or more daily", "2": "Once daily", "3": "Every alternate day or less often, or irregularly", "4": "N/A (bin goes straight to vehicle)"},
+  "h13": {"1": "GHMC sanitation", "2": "Private contractor", "3": "Market association/RWA", "4": "Other (specify)"},
+  "i5": {"1": "Yes", "2": "No"},
+  "j9": {"1": "Clear (washes with soap and water, covers wound, seeks care or reports)", "2": "Vague", "3": "None"},
+  "j10": {"1": "Yes (attended training, or can name a disease and how it spreads)", "2": "Partial (heard of it, cannot explain)", "3": "No"},
+  "j11": {"1": "Yes", "2": "Only when seriously ill", "3": "No"},
+  "j12": {"1": "Proxy worker or shop closed", "2": "Works regardless"},
+  "l3": {"1": "Specific", "2": "Vague", "3": "None"},
+  "l1": {"1": "Clear action and named contact", "2": "Only one of the two", "3": "Neither"},
+  "l2": {"1": "No", "2": "Unknown", "3": "Yes"},
+  "l4": {"1": "Yes (all fields)", "2": "Partial (some fields)", "3": "No", "4": "N/A (no incidents)"}
+};
+
+export const getReadableValue = (key, value) => {
+  if (value === undefined || value === null || value === '') return '';
+  const strVal = String(value).trim();
+
+  if (FIELD_CHOICES[key]) {
+    const choiceDict = FIELD_CHOICES[key];
+    const parts = strVal.split(/[ ,]+/).filter(Boolean);
+    return parts.map(p => choiceDict[p] || p).join(', ');
+  }
+
+  return strVal;
+};
+
+export const ENUMERATORS = ['mohdsiraj', 'haadi_uddin20', 'manish_india', 'kaajpash', 'nagaraju1234', 'oyemahira00', 'bhavani5566', 'rathalavathsanthosh', 'mounika_shareindia', 'priyashareindia', 'esther_india', 'sirishareindia', 'sujithshareindia', 'azeemuddin', 'ranjith123', 'sampath06', 'sai_ganesh', 'bharath13', 'Other'];
+export const OFFICERS = ['Mohammed Nazeem', 'K. Murali Mohan', 'V. Kranthi Kumar', 'Other'];
+export const RISK_LEVELS = ['Very High', 'High', 'Moderate', 'Low'];
+
+export const SIX_ZONES = [
+  { name: 'Shamshabad', color: '#007bff' },
+  { name: 'Secunderabad', color: '#28a745' },
+  { name: 'Khairatabad', color: '#dc3545' },
+  { name: 'Rajendranagar', color: '#ffc107' },
+  { name: 'Golconda', color: '#6f42c1' },
+  { name: 'Charminar', color: '#fd7e14' }
+];

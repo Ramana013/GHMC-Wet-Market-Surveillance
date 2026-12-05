@@ -21,3 +21,30 @@
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+db.sqlite3
+.env
+
+# Django Media & Static (Do not push uploaded files)
+media/
+staticfiles/
+
+# Your specific scripts to exclude
+upload_coords.py
+upload_images.py
+
+# React
+node_modules/
+build/
+dist/
+.cache/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store

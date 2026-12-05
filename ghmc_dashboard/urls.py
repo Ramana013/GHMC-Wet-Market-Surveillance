@@ -21,10 +21,17 @@ from django.views.static import serve
 from django.conf import settings
 import os
 from dashboard import views
+from django.conf.urls.static import static
+
 
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/', include('dashboard.urls')),
+ path('api/get-redcap-image/', views.get_redcap_image),
+    path('api/submissions/', views.KoboSubmissionListView.as_view()),
+    path('api/target-shops/', views.TargetShopListView.as_view()),
+    path('api/kobo-sync/', views.sync_redcap_data),
+    path('api/export-full-excel/', views.export_full_excel),
     # Serve React static files during development (DEBUG=True)
     re_path(r'^static/(?P<path>.*)$', serve, {
         'document_root': os.path.join(settings.REACT_BUILD_DIR, 'static')
@@ -41,3 +48,4 @@ urlpatterns = [
 if settings.DEBUG:
     from django.contrib.staticfiles.urls import staticfiles_urlpatterns
     urlpatterns += staticfiles_urlpatterns()
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

@@ -11,25 +11,23 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 import os
 from dotenv import load_dotenv
-
-# Load environment variables from .env file
-
-# Now you can access them securely:
-KOBO_SERVER_URL = os.environ.get('KOBO_SERVER_URL', 'https://kf.kobotoolbox.org')
-KOBO_API_KEY = os.environ.get('KOBO_API_KEY', '')
-KOBO_ASSET_UID = os.environ.get('KOBO_ASSET_UID', '')
-
-# Security
-DEBUG = os.environ.get('DJANGO_DEBUG', 'False') == 'True'
-SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'fallback-secret-key')
-
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(os.path.join(BASE_DIR, '.env'))
 
+# Now you can access them securely:
+# Load environment variables from .env file
+
+REDCAP_API_URL = os.environ.get('REDCAP_API_URL', 'https://ssrchappen.care/redcap/api/')
+REDCAP_API_TOKEN = os.environ.get('REDCAP_API_TOKEN', '')
 REACT_BUILD_DIR = os.path.join(BASE_DIR, 'ghmc-frontend', 'build')
+
+
+# Security
+DEBUG = os.environ.get('DJANGO_DEBUG', 'False') == 'True'
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'fallback-secret-key')
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
@@ -96,7 +94,8 @@ import dj_database_url
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
 DATABASES = {
-    'default': dj_database_url.config(conn_max_age=600, default='sqlite:///db.sqlite3')
+    'default': dj_database_url.config(
+        conn_max_age=600, default='sqlite:///db.sqlite3')
 
 
     }
@@ -166,3 +165,6 @@ CORS_ALLOWED_ORIGINS = [
     "http://127.0.0.1:3000",
 ]
 CORS_ALLOW_ALL_ORIGINS = True
+
+MEDIA_URL = '/media/'
+MEDIA_ROOT = os.path.join(BASE_DIR, 'media')

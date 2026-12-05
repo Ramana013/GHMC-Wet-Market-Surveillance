@@ -25,6 +25,10 @@ class KoboSubmission(models.Model):
     # Timestamps
     submission_time = models.DateTimeField(blank=True, null=True)
     last_updated = models.DateTimeField(auto_now=True)
+    raw_data = models.JSONField(null=True, blank=True)
+    # NEW: Store image URLs extracted from Kobo
+    stall_photo_url = models.URLField(max_length=1000, blank=True, null=True)
+    license_photo_url = models.URLField(max_length=1000, blank=True, null=True)
 
     def __str__(self):
         return f"{self.stall_id} - {self.shop_name} ({self.zonal_officer})"

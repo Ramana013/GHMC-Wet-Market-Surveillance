@@ -2,36 +2,39 @@ from rest_framework import serializers
 from .models import KoboSubmission, TargetShop
 
 class KoboSubmissionSerializer(serializers.ModelSerializer):
-    # Map 'enumerator_id' to 'submitted_by'
-    submitted_by = serializers.CharField(source='enumerator_id', allow_null=True)
+    # Translate Enumerator ID to Name
+    submitted_by = serializers.SerializerMethodField()
+    # Translate Officer ID to Name
     zonal_officer_name = serializers.SerializerMethodField()
 
     class Meta:
         model = KoboSubmission
         fields = [
-            'kobo_id',
-            'stall_id',
-            'zonal_officer_name',
-            'date_of_assessment',
-            'submitted_by',
-            'owner_name',
-            'owner_mobile',
-            'shop_name',
-            'shop_address',
-            'risk_level',
-            'latitude',
-            'longitude',
-            'submission_time'
+            'kobo_id', 'stall_id', 'zonal_officer_name', 'date_of_assessment',
+            'submitted_by', 'owner_name', 'owner_mobile', 'shop_name',
+            'shop_address', 'risk_level', 'latitude', 'longitude',
+            'submission_time', 'raw_data', 'stall_photo_url', 'license_photo_url'
         ]
+
+    def get_submitted_by(self, obj):
+        enumerator_map = {
+            '1': 'mohdsiraj', '2': 'haadi_uddin20', '3': 'manish_india', '4': 'kaajpash',
+            '5': 'nagaraju1234', '6': 'oyemahira00', '7': 'bhavani5566', '8': 'rathalavathsanthosh',
+            '9': 'mounika_shareindia', '10': 'priyashareindia', '11': 'esther_india',
+            '12': 'sirishareindia', '13': 'sujithshareindia', '14': 'azeemuddin',
+            '15': 'ranjith123', '16': 'sampath06', '17': 'sai_ganesh', '18': 'bharath13',
+            '19': 'Other'
+        }
+        val = str(obj.enumerator_id) if obj.enumerator_id else ''
+        return enumerator_map.get(val, val)
 
     def get_zonal_officer_name(self, obj):
         officer_mapping = {
-            'officer_1': 'Mohammed Nazeem',
-            'officer_2': 'K. Murali Mohan',
-            'officer_3': 'V. Kranthi Kumar',
-            'other': 'Other',
+            '1': 'Mohammed Nazeem', '2': 'K. Murali Mohan', '3': 'V. Kranthi Kumar', '4': 'Other'
         }
-        return officer_mapping.get(obj.zonal_officer, obj.zonal_officer)
+        val = str(obj.zonal_officer) if obj.zonal_officer else ''
+        return officer_mapping.get(val, val)
+
 class TargetShopSerializer(serializers.ModelSerializer):
     class Meta:
         model = TargetShop
