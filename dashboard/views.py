@@ -415,6 +415,7 @@ def update_target_shops_status():
 # ==========================================
 from django.db import transaction
 
+
 def sync_redcap_data(request):
     redcap_url = getattr(settings, 'REDCAP_API_URL', 'https://ssrchappen.care/redcap/api/')
     redcap_token = getattr(settings, 'REDCAP_API_TOKEN', '')
@@ -428,108 +429,147 @@ def sync_redcap_data(request):
     }
 
     try:
-        response = requests.post(redcap_url, data=data, timeout=60) # Increased timeout to 60s
+        response = requests.post(redcap_url, data=data, timeout=60)  # Increased timeout
         response.raise_for_status()
         records = response.json()
     except Exception as e:
         return JsonResponse({"error": f"REDCap Error: {str(e)}"}, status=500)
 
-    total_saved = 0
-    total_updated = 0
+    # 1. Fetch all existing record IDs currently in Neon
+    existing_ids = set(KoboSubmission.objects.values_list('kobo_id', flat=True))
 
-    # 🔥 Wrap the entire loop in a transaction to save memory
-    with transaction.atomic():
-        for rec in records:
-            record_id = rec.get('record_id')
-            if not record_id: continue
+    new_submissions = []
+    updated_submissions = []
 
-            x1 = rec.get('x1', '')
-            x2 = rec.get('x2', '')
-            x3 = rec.get('x3', '')
-            x10 = rec.get('x10', '')
-            x12 = rec.get('x12', '')
-            x13 = rec.get('x13', '')
-            x16 = rec.get('x16', '')
-            x4 = rec.get('x4', '')
+    # We need a map to look up the existing object to update it
+    existing_objs = {obj.kobo_id: obj for obj in KoboSubmission.objects.all()}
 
-            lat_str = rec.get('x18_latitude')
-            lon_str = rec.get('x18_longitude')
-            lat, lon = None, None
+    for rec in records:
+        record_id = rec.get('record_id')
+        if not record_id: continue
 
-            if lat_str and lon_str:
-                try:
-                    lat, lon = float(lat_str), float(lon_str)
-                except ValueError:
-                    pass
-            else:
-                x18_raw = rec.get('x18', '')
-                if isinstance(x18_raw, str) and ' ' in x18_raw:
-                    parts = x18_raw.split()
-                    if len(parts) >= 2:
-                        try:
-                            lat, lon = float(parts[0]), float(parts[1])
-                        except ValueError:
-                            pass
-                elif isinstance(x18_raw, str) and ',' in x18_raw:
-                    parts = x18_raw.split(',')
-                    if len(parts) >= 2:
-                        try:
-                            lat, lon = float(parts[0].strip()), float(parts[1].strip())
-                        except ValueError:
-                            pass
+        x1 = rec.get('x1', '')
+        x2 = rec.get('x2', '')
+        x3 = rec.get('x3', '')
+        x10 = rec.get('x10', '')
+        x12 = rec.get('x12', '')
+        x13 = rec.get('x13', '')
+        x16 = rec.get('x16', '')
+        x4 = rec.get('x4', '')
 
-            date_of_assessment = None
-            if x4:
-                try:
-                    date_of_assessment = datetime.strptime(x4, '%d-%m-%Y').date()
-                except ValueError:
+        lat_str = rec.get('x18_latitude')
+        lon_str = rec.get('x18_longitude')
+        lat, lon = None, None
+
+        if lat_str and lon_str:
+            try:
+                lat, lon = float(lat_str), float(lon_str)
+            except ValueError:
+                pass
+        else:
+            x18_raw = rec.get('x18', '')
+            if isinstance(x18_raw, str) and ' ' in x18_raw:
+                parts = x18_raw.split()
+                if len(parts) >= 2:
                     try:
-                        date_of_assessment = datetime.strptime(x4, '%Y-%m-%d').date()
+                        lat, lon = float(parts[0]), float(parts[1])
+                    except ValueError:
+                        pass
+            elif isinstance(x18_raw, str) and ',' in x18_raw:
+                parts = x18_raw.split(',')
+                if len(parts) >= 2:
+                    try:
+                        lat, lon = float(parts[0].strip()), float(parts[1].strip())
                     except ValueError:
                         pass
 
-            risk_level = rec.get('final_class', '')
-            x19_file = rec.get('x19', '')
-            x11a_file = rec.get('x11a', '')
+        date_of_assessment = None
+        if x4:
+            try:
+                date_of_assessment = datetime.strptime(x4, '%d-%m-%Y').date()
+            except ValueError:
+                try:
+                    date_of_assessment = datetime.strptime(x4, '%Y-%m-%d').date()
+                except ValueError:
+                    pass
 
-            x19_ext = os.path.splitext(x19_file)[1] if x19_file else '.jpg'
-            x11a_ext = os.path.splitext(x11a_file)[1] if x11a_file else '.jpg'
+        risk_level = rec.get('final_class', '')
+        x19_file = rec.get('x19', '')
+        x11a_file = rec.get('x11a', '')
 
-            stall_url = f"/media/stall_photos/{record_id}{x19_ext}" if x19_file else None
-            license_url = f"/media/license_photos/{record_id}{x11a_ext}" if x11a_file else None
+        x19_ext = os.path.splitext(x19_file)[1] if x19_file else '.jpg'
+        x11a_ext = os.path.splitext(x11a_file)[1] if x11a_file else '.jpg'
 
-            raw_data = rec.copy()
-            raw_data['_geolocation'] = [lat, lon]
+        stall_url = f"/media/stall_photos/{record_id}{x19_ext}" if x19_file else None
+        license_url = f"/media/license_photos/{record_id}{x11a_ext}" if x11a_file else None
 
-            obj, created = KoboSubmission.objects.update_or_create(
+        raw_data = rec.copy()
+        raw_data['_geolocation'] = [lat, lon]
+
+        # 2. Check if it's new or an update, and assign it to the correct list
+        if record_id in existing_ids:
+            obj = existing_objs[record_id]
+            obj.stall_id = str(x1)
+            obj.zonal_officer = str(x3)
+            obj.enumerator_id = str(x2)
+            obj.shop_name = str(x10)
+            obj.owner_name = str(x12)
+            obj.owner_mobile = str(x13)
+            obj.shop_address = str(x16)
+            obj.date_of_assessment = date_of_assessment
+            obj.risk_level = str(risk_level)
+            obj.latitude = lat
+            obj.longitude = lon
+            obj.submission_time = timezone.now()
+            obj.stall_photo_url = stall_url
+            obj.license_photo_url = license_url
+            obj.raw_data = raw_data
+            updated_submissions.append(obj)
+        else:
+            obj = KoboSubmission(
                 kobo_id=record_id,
-                defaults={
-                    'stall_id': str(x1),
-                    'zonal_officer': str(x3),
-                    'enumerator_id': str(x2),
-                    'shop_name': str(x10),
-                    'owner_name': str(x12),
-                    'owner_mobile': str(x13),
-                    'shop_address': str(x16),
-                    'date_of_assessment': date_of_assessment,
-                    'risk_level': str(risk_level),
-                    'latitude': lat,
-                    'longitude': lon,
-                    'submission_time': timezone.now(),
-                    'stall_photo_url': stall_url,
-                    'license_photo_url': license_url,
-                    'raw_data': raw_data
-                }
+                stall_id=str(x1),
+                zonal_officer=str(x3),
+                enumerator_id=str(x2),
+                shop_name=str(x10),
+                owner_name=str(x12),
+                owner_mobile=str(x13),
+                shop_address=str(x16),
+                date_of_assessment=date_of_assessment,
+                risk_level=str(risk_level),
+                latitude=lat,
+                longitude=lon,
+                submission_time=timezone.now(),
+                stall_photo_url=stall_url,
+                license_photo_url=license_url,
+                raw_data=raw_data
             )
-            if created:
-                total_saved += 1
-            else:
-                total_updated += 1
+            new_submissions.append(obj)
 
-    # Update target shop statuses after syncing is complete
+    # 3. Save everything in memory-efficient batches
+    with transaction.atomic():
+        if new_submissions:
+            KoboSubmission.objects.bulk_create(new_submissions, batch_size=500)
+        if updated_submissions:
+            KoboSubmission.objects.bulk_update(
+                updated_submissions,
+                fields=[
+                    'stall_id', 'zonal_officer', 'enumerator_id', 'shop_name',
+                    'owner_name', 'owner_mobile', 'shop_address', 'date_of_assessment',
+                    'risk_level', 'latitude', 'longitude', 'submission_time',
+                    'stall_photo_url', 'license_photo_url', 'raw_data'
+                ],
+                batch_size=500
+            )
+
+    # Keep your target shop status update
     update_target_shops_status()
 
-    return JsonResponse({"status": "success", "created": total_saved, "updated": total_updated}, status=200)
+    return JsonResponse({
+        "status": "success",
+        "created": len(new_submissions),
+        "updated": len(updated_submissions)
+    }, status=200)
 
 def download_redcap_images(request):
     redcap_url = getattr(settings, 'REDCAP_API_URL')
