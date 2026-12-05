@@ -2,7 +2,7 @@ import os
 import pandas as pd
 from django.apps import AppConfig
 from django.conf import settings
-
+from django.db.utils import ProgrammingError
 
 class DashboardConfig(AppConfig):
     default_auto_field = 'django.db.models.BigAutoField'
@@ -13,8 +13,18 @@ class DashboardConfig(AppConfig):
         if os.environ.get('RUN_MAIN') == 'true' or os.environ.get('RENDER') is not None:
             from .models import TargetShop
 
-            # Check if data is already there to avoid loading it on every single restart
-            if TargetShop.objects.exists():
+            try:
+                # 🔥 THE FIX: Wrap the database check in a try/except block
+                # If the table doesn't exist yet, it throws a ProgrammingError,
+                # which we catch and ignore so the build doesn't crash.
+                if TargetShop.objects.exists():
+                    return
+            except ProgrammingError:
+                # The database table hasn't been created yet (migrations haven't run)
+                print("--> Database not ready yet. Skipping automatic Excel load.")
+                return
+            except Exception as e:
+                print(f"--> Database error during startup: {e}")
                 return
 
             file_path = os.path.join(settings.BASE_DIR, 'Google GHMC wetmarket list (2).xlsx')
