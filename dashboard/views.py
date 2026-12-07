@@ -5,7 +5,6 @@ from rest_framework.response import Response
 from rest_framework.parsers import MultiPartParser, FormParser
 from .models import KoboSubmission, TargetShop
 from .serializers import KoboSubmissionSerializer, TargetShopSerializer
-from django.shortcuts import render
 import json
 import re
 from django.http import JsonResponse
@@ -14,16 +13,12 @@ from django.views.decorators.http import require_POST
 from datetime import datetime, date
 from django.utils.dateparse import parse_datetime, parse_date
 import os
-from urllib.parse import urlparse
 from django.conf import settings
 from django.http import FileResponse, Http404, HttpResponse
 import requests
 from django.utils import timezone
 from io import BytesIO
-from PIL import Image as PILImage
-from openpyxl.drawing.image import Image as OpenpyxlImage
 from openpyxl.utils import get_column_letter
-import concurrent.futures
 
 # ==========================================
 # EXACT FIELD CHOICES FROM REDCAP DATA DICTIONARY
@@ -656,20 +651,21 @@ def export_full_excel(request):
         except:
             pass
 
+    # Use iterator to stream database records instead of loading all at once
     if record_ids:
-        # Fetch all matching records and sort them numerically by kobo_id
-        records = KoboSubmission.objects.filter(kobo_id__in=record_ids)
-
-        # Sort the queryset in Python to handle string vs number safely
-        submissions = sorted(records, key=lambda x: int(x.kobo_id) if str(x.kobo_id).isdigit() else str(x.kobo_id))
+        records = KoboSubmission.objects.filter(kobo_id__in=record_ids).iterator(chunk_size=2000)
+        # We need a map to maintain order, but we can process them in a list for sorting if needed
+        # For simplicity, we will fetch the ordered list, but process rows one by one
+        record_list = list(records)
+        record_dict = {str(r.kobo_id): r for r in record_list}
+        submissions = [record_dict[str(rid)] for rid in record_ids if str(rid) in record_dict]
     else:
-        # If no IDs provided, fetch all and sort
-        submissions = list(KoboSubmission.objects.all())
-        submissions.sort(key=lambda x: int(x.kobo_id) if str(x.kobo_id).isdigit() else str(x.kobo_id))
+        submissions = KoboSubmission.objects.all().iterator(chunk_size=2000)
 
-
+    # Fetch target shops for zone fallback (this is usually small enough)
     target_shops = list(TargetShop.objects.all())
 
+    # Load GeoJSON for zone mapping
     geojson_paths = [os.path.join(settings.BASE_DIR, 'media', 'ghmc-wards.geojson'),
                      os.path.join(settings.BASE_DIR, 'ghmc-wards.geojson'),
                      os.path.join(settings.BASE_DIR, 'ghmc-frontend', 'public', 'ghmc-wards.geojson')]
@@ -680,10 +676,24 @@ def export_full_excel(request):
                 wards_data = json.load(f)
             break
 
-    all_data = []
-    for sub in submissions:
-        row = {}
+    # --- STREAMING EXCEL GENERATION ---
+    # Use write_only mode to save memory
+    wb = Workbook(write_only=True)
+    ws = wb.create_sheet(title='Full Data')
 
+    # Write Header Row
+    header_row = []
+    for key in COLUMN_ORDER:
+        if key in ['x19', 'x11a']:  # Skip image fields
+            continue
+        header_row.append(FIELD_LABELS.get(key, key))
+    ws.append(header_row)
+
+    # Process and write each row one by one
+    for sub in submissions:
+        row_data = []
+
+        # Calculate Zone/Ward/Circle logic (same as before)
         zone, ward, circle = "N/A", "N/A", "N/A"
         if sub.latitude and sub.longitude and wards_data:
             z, w, c = get_admin_details_py(sub.latitude, sub.longitude, wards_data)
@@ -710,18 +720,17 @@ def export_full_excel(request):
         if zone == "Airport":
             zone = "Shamshabad"
 
-        # Loop through exact COLUMN_ORDER to maintain strict sequence
+        # Build row data in the exact order
         for key in COLUMN_ORDER:
-            col_name = FIELD_LABELS.get(key, key)
-            if key == 'x6':
-                row[col_name] = zone
-            elif key == 'x7':
-                row[col_name] = circle
-            elif key == 'x8':
-                row[col_name] = ward
-            elif key in ['x19', 'x11a']:
-                # Skip image fields entirely - do not include them in export
+            if key in ['x19', 'x11a']:
                 continue
+
+            if key == 'x6':
+                row_data.append(zone)
+            elif key == 'x7':
+                row_data.append(circle)
+            elif key == 'x8':
+                row_data.append(ward)
             else:
                 val = None
                 model_field = MODEL_FIELD_MAP.get(key)
@@ -733,32 +742,24 @@ def export_full_excel(request):
                 if val is None and sub.raw_data:
                     val = get_field_value(sub.raw_data, key)
 
-                row[col_name] = get_readable_value(key, val)
+                row_data.append(get_readable_value(key, val))
 
-        all_data.append(row)
+        # Append the row to the write-only sheet
+        ws.append(row_data)
 
-    df = pd.DataFrame(all_data)
-    if df.empty:
-        return HttpResponse("No records to export.", content_type="text/plain")
+    # Set column widths (optional, but helps readability)
+    # In write-only mode, you can set column dimensions before saving
+    for col_idx in range(1, len(header_row) + 1):
+        col_letter = get_column_letter(col_idx)
+        ws.column_dimensions[col_letter].width = 20
 
+    # Save to a BytesIO buffer (or directly to HttpResponse)
     output = BytesIO()
-    writer = pd.ExcelWriter(output, engine='openpyxl')
-    df.to_excel(writer, index=False, sheet_name='Full Data')
-    worksheet = writer.sheets['Full Data']
-
-    # Optional: Auto-adjust column widths so the data is readable
-    for col_idx, col in enumerate(df.columns):
-        col_letter = get_column_letter(col_idx + 1)
-        max_len = max(df[col].astype(str).map(len).max(), len(col)) if not df.empty else len(col)
-        worksheet.column_dimensions[col_letter].width = min(max_len + 2, 50)
-
-    writer.close()
+    wb.save(output)
     output.seek(0)
 
     response = HttpResponse(output.read(),
                             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-
-    # Use the dynamic filename passed from the frontend
     response['Content-Disposition'] = f'attachment; filename="{filename}"'
     return response
 
