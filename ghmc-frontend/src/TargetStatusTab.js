@@ -13,7 +13,8 @@ function TargetStatusTab() {
         const subs = subRes.data;
         const targets = targetRes.data;
 
-        const total = targets.length + subs.filter(sub => !targets.some(t => (sub.shop_name || "").toLowerCase().includes((t.shop_name || "").toLowerCase()))).length;
+        // FIXED: Strictly use targets.length to display 2854
+        const total = targets.length;
         const completed = subs.length;
         const remaining = Math.max(0, total - completed);
 
