@@ -39,7 +39,7 @@ class TargetShop(models.Model):
     circle = models.CharField(max_length=255, blank=True, null=True)
     ward_no = models.CharField(max_length=50, blank=True, null=True)
     ward_name = models.CharField(max_length=255, blank=True, null=True)
-    shop_name = models.CharField(max_length=255, unique=True)  # Prevent duplicates
+    shop_name = models.CharField(max_length=255)
     shop_type = models.CharField(max_length=255, blank=True, null=True)
     address = models.TextField(blank=True, null=True)
     latitude = models.FloatField(blank=True, null=True)

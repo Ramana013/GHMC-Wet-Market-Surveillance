@@ -646,21 +646,27 @@ def fetch_image_bytes(kobo_id, field_name):
 @csrf_exempt
 def export_full_excel(request):
     record_ids = None
+    filename = "GHMC Wet Market Survey.xlsx"
+
     if request.method == 'POST':
         try:
             payload = json.loads(request.body)
             record_ids = payload.get('record_ids')
+            filename = payload.get('filename', filename)
         except:
             pass
 
     if record_ids:
-        # Fetch all matching records
+        # Fetch all matching records and sort them numerically by kobo_id
         records = KoboSubmission.objects.filter(kobo_id__in=record_ids)
-        record_dict = {str(r.kobo_id): r for r in records}
-        # Re-order strictly to match the requested display order
-        submissions = [record_dict[str(rid)] for rid in record_ids if str(rid) in record_dict]
+
+        # Sort the queryset in Python to handle string vs number safely
+        submissions = sorted(records, key=lambda x: int(x.kobo_id) if str(x.kobo_id).isdigit() else str(x.kobo_id))
     else:
+        # If no IDs provided, fetch all and sort
         submissions = list(KoboSubmission.objects.all())
+        submissions.sort(key=lambda x: int(x.kobo_id) if str(x.kobo_id).isdigit() else str(x.kobo_id))
+
 
     target_shops = list(TargetShop.objects.all())
 
@@ -701,10 +707,10 @@ def export_full_excel(request):
                     ward = t.ward_name or t.ward_no or "N/A"
                     break
 
-        # Replace "Airport" with "Shamshabad"
         if zone == "Airport":
             zone = "Shamshabad"
 
+        # Loop through exact COLUMN_ORDER to maintain strict sequence
         for key in COLUMN_ORDER:
             col_name = FIELD_LABELS.get(key, key)
             if key == 'x6':
@@ -714,7 +720,8 @@ def export_full_excel(request):
             elif key == 'x8':
                 row[col_name] = ward
             elif key in ['x19', 'x11a']:
-                row[col_name] = ""
+                # Skip image fields entirely - do not include them in export
+                continue
             else:
                 val = None
                 model_field = MODEL_FIELD_MAP.get(key)
@@ -734,64 +741,26 @@ def export_full_excel(request):
     if df.empty:
         return HttpResponse("No records to export.", content_type="text/plain")
 
-    stall_col_name = FIELD_LABELS.get('x19', 'x19')
-    license_col_name = FIELD_LABELS.get('x11a', 'x11a')
-    stall_col_letter = get_column_letter(
-        df.columns.get_loc(stall_col_name) + 1) if stall_col_name in df.columns else 'S'
-    license_col_letter = get_column_letter(
-        df.columns.get_loc(license_col_name) + 1) if license_col_name in df.columns else 'CF'
-
-    # --- MEMORY OPTIMIZED IMAGE DOWNLOAD ---
-    image_cache = {}
-
-    def download_task(sub, field):
-        img_bytes = fetch_image_bytes(sub.kobo_id, field)
-        if img_bytes:
-            try:
-                with PILImage.open(BytesIO(img_bytes)) as img:
-                    img.thumbnail((100, 100))
-                    if img.mode in ("RGBA", "P"): img = img.convert("RGB")
-                    out_bytes = BytesIO()
-                    img.save(out_bytes, format='PNG')
-                    image_cache[f"{sub.kobo_id}_{field}"] = out_bytes.getvalue()
-            except Exception as e:
-                print(f"Error processing image {sub.kobo_id} {field}: {e}")
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
-        futures = []
-        for sub in submissions:
-            futures.append(executor.submit(download_task, sub, 'x19'))
-            futures.append(executor.submit(download_task, sub, 'x11a'))
-        concurrent.futures.wait(futures)
-
     output = BytesIO()
     writer = pd.ExcelWriter(output, engine='openpyxl')
     df.to_excel(writer, index=False, sheet_name='Full Data')
     worksheet = writer.sheets['Full Data']
 
-    for index, row in df.iterrows():
-        excel_row = index + 2
-        sub = submissions[index]
-        for field, col_letter in [('x19', stall_col_letter), ('x11a', license_col_letter)]:
-            img_bytes = image_cache.get(f"{sub.kobo_id}_{field}")
-            if img_bytes:
-                try:
-                    out_bytes = BytesIO(img_bytes)
-                    worksheet.add_image(OpenpyxlImage(out_bytes), f'{col_letter}{excel_row}')
-                    worksheet.row_dimensions[excel_row].height = 80
-                except Exception as e:
-                    print(f"Excel Image Error for {sub.kobo_id} ({field}): {e}")
+    # Optional: Auto-adjust column widths so the data is readable
+    for col_idx, col in enumerate(df.columns):
+        col_letter = get_column_letter(col_idx + 1)
+        max_len = max(df[col].astype(str).map(len).max(), len(col)) if not df.empty else len(col)
+        worksheet.column_dimensions[col_letter].width = min(max_len + 2, 50)
 
-    worksheet.column_dimensions[stall_col_letter].width = 15
-    worksheet.column_dimensions[license_col_letter].width = 15
     writer.close()
     output.seek(0)
 
     response = HttpResponse(output.read(),
                             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    response['Content-Disposition'] = 'attachment; filename="GHMC Wet Market Survey.xlsx"'
-    return response
 
+    # Use the dynamic filename passed from the frontend
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response
 
 # ==========================================
 # IMAGE PROXY
@@ -915,6 +884,7 @@ class KoboSubmissionListView(generics.ListAPIView):
 class TargetShopListView(generics.ListAPIView):
     queryset = TargetShop.objects.all()
     serializer_class = TargetShopSerializer
+    pagination_class = None
 
 
 class UploadTargetShopsView(APIView):
@@ -935,29 +905,42 @@ class UploadTargetShopsView(APIView):
 
                 df = pd.read_excel(xls, sheet_name=sheet_name)
 
-                if 'Shop Name' not in df.columns or 'Latitude' not in df.columns:
+                # Clean up column names (strip whitespace)
+                df.columns = df.columns.str.strip()
+
+                if 'Shop Name' not in df.columns:
                     continue
 
                 for index, row in df.iterrows():
                     shop_name = str(row.get('Shop Name', '')).strip()
+
+                    # Skip entirely empty rows
+                    if not shop_name or shop_name.lower() == 'nan':
+                        continue
+
+                    # Safely handle Latitude and Longitude (allow null/empty)
                     lat = row.get('Latitude')
                     lon = row.get('Longitude')
 
-                    if shop_name and pd.notna(lat) and pd.notna(lon):
-                        TargetShop.objects.update_or_create(
-                            shop_name=shop_name,
-                            defaults={
-                                'zone': str(row.get('Zone', '')),
-                                'circle': str(row.get('Circle', '')),
-                                'ward_no': str(row.get('Ward No', '')),
-                                'ward_name': str(row.get('Ward Name', '')),
-                                'shop_type': str(row.get('Type of Shop', '')),
-                                'address': str(row.get('Address', '')),
-                                'latitude': float(lat),
-                                'longitude': float(lon)
-                            }
-                        )
-                        total_added += 1
+                    lat_val = float(lat) if pd.notna(lat) else None
+                    lon_val = float(lon) if pd.notna(lon) else None
+
+                    TargetShop.objects.update_or_create(
+                        shop_name=shop_name,
+                        defaults={
+                            'zone': str(row.get('Zone', '')).strip() if pd.notna(row.get('Zone')) else '',
+                            'circle': str(row.get('Circle', '')).strip() if pd.notna(row.get('Circle')) else '',
+                            'ward_no': str(row.get('Ward No', '')).strip() if pd.notna(row.get('Ward No')) else '',
+                            'ward_name': str(row.get('Ward Name', '')).strip() if pd.notna(
+                                row.get('Ward Name')) else '',
+                            'shop_type': str(row.get('Type of Shop', '')).strip() if pd.notna(
+                                row.get('Type of Shop')) else '',
+                            'address': str(row.get('Address', '')).strip() if pd.notna(row.get('Address')) else '',
+                            'latitude': lat_val,
+                            'longitude': lon_val
+                        }
+                    )
+                    total_added += 1
 
             update_target_shops_status()
 
@@ -974,7 +957,6 @@ class UploadTargetShopsView(APIView):
 
         except Exception as e:
             return Response({"error": str(e)}, status=500)
-
 
 def index(request):
     index_file_path = os.path.join(settings.REACT_BUILD_DIR, 'index.html')
