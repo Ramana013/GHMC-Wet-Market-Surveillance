@@ -5,20 +5,21 @@ from rest_framework.response import Response
 from rest_framework.parsers import MultiPartParser, FormParser
 from .models import KoboSubmission, TargetShop
 from .serializers import KoboSubmissionSerializer, TargetShopSerializer
-import json
 import re
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 from datetime import datetime, date
 from django.utils.dateparse import parse_datetime, parse_date
-import os
 from django.conf import settings
 from django.http import FileResponse, Http404, HttpResponse
 import requests
 from django.utils import timezone
 from io import BytesIO
 from openpyxl.utils import get_column_letter
+from openpyxl import Workbook
+import json
+import os
 
 # ==========================================
 # EXACT FIELD CHOICES FROM REDCAP DATA DICTIONARY
@@ -648,24 +649,28 @@ def export_full_excel(request):
             payload = json.loads(request.body)
             record_ids = payload.get('record_ids')
             filename = payload.get('filename', filename)
-        except:
-            pass
+        except Exception as e:
+            return HttpResponse(f"Error parsing payload: {e}", status=400)
 
-    # Use iterator to stream database records instead of loading all at once
-    if record_ids:
-        records = KoboSubmission.objects.filter(kobo_id__in=record_ids).iterator(chunk_size=2000)
-        # We need a map to maintain order, but we can process them in a list for sorting if needed
-        # For simplicity, we will fetch the ordered list, but process rows one by one
-        record_list = list(records)
-        record_dict = {str(r.kobo_id): r for r in record_list}
-        submissions = [record_dict[str(rid)] for rid in record_ids if str(rid) in record_dict]
-    else:
-        submissions = KoboSubmission.objects.all().iterator(chunk_size=2000)
+    # Fetch submissions safely
+    try:
+        if record_ids:
+            # Fetch in chunks to prevent database timeouts on Render
+            submissions = []
+            chunk_size = 500
+            for i in range(0, len(record_ids), chunk_size):
+                chunk = record_ids[i:i + chunk_size]
+                records = KoboSubmission.objects.filter(kobo_id__in=chunk)
+                record_dict = {str(r.kobo_id): r for r in records}
+                submissions.extend([record_dict[str(rid)] for rid in chunk if str(rid) in record_dict])
+        else:
+            submissions = list(KoboSubmission.objects.all())
 
-    # Fetch target shops for zone fallback (this is usually small enough)
-    target_shops = list(TargetShop.objects.all())
+        target_shops = list(TargetShop.objects.all())
+    except Exception as e:
+        return HttpResponse(f"Database Error: {e}", status=500)
 
-    # Load GeoJSON for zone mapping
+    # Load GeoJSON
     geojson_paths = [os.path.join(settings.BASE_DIR, 'media', 'ghmc-wards.geojson'),
                      os.path.join(settings.BASE_DIR, 'ghmc-wards.geojson'),
                      os.path.join(settings.BASE_DIR, 'ghmc-frontend', 'public', 'ghmc-wards.geojson')]
@@ -677,91 +682,101 @@ def export_full_excel(request):
             break
 
     # --- STREAMING EXCEL GENERATION ---
-    # Use write_only mode to save memory
-    wb = Workbook(write_only=True)
-    ws = wb.create_sheet(title='Full Data')
+    try:
+        wb = Workbook(write_only=True)
+        ws = wb.create_sheet(title='Full Data')
 
-    # Write Header Row
-    header_row = []
-    for key in COLUMN_ORDER:
-        if key in ['x19', 'x11a']:  # Skip image fields
-            continue
-        header_row.append(FIELD_LABELS.get(key, key))
-    ws.append(header_row)
-
-    # Process and write each row one by one
-    for sub in submissions:
-        row_data = []
-
-        # Calculate Zone/Ward/Circle logic (same as before)
-        zone, ward, circle = "N/A", "N/A", "N/A"
-        if sub.latitude and sub.longitude and wards_data:
-            z, w, c = get_admin_details_py(sub.latitude, sub.longitude, wards_data)
-            if z and z != "N/A":
-                zone, ward, circle = z, w, c
-
-        if (zone == "N/A" or not zone) and sub.raw_data:
-            z = sub.raw_data.get('x6') or sub.raw_data.get('X6')
-            w = sub.raw_data.get('x8') or sub.raw_data.get('X8')
-            c = sub.raw_data.get('x7') or sub.raw_data.get('X7')
-            if z or w or c:
-                zone, ward, circle = z or "N/A", w or "N/A", c or "N/A"
-
-        if (zone == "N/A" or not zone) and sub.shop_name:
-            s_name = sub.shop_name.lower().strip()
-            for t in target_shops:
-                t_name = (t.shop_name or "").lower().strip()
-                if t_name and s_name and (t_name in s_name or s_name in t_name):
-                    zone = t.zone or "N/A"
-                    circle = t.circle or "N/A"
-                    ward = t.ward_name or t.ward_no or "N/A"
-                    break
-
-        if zone == "Airport":
-            zone = "Shamshabad"
-
-        # Build row data in the exact order
+        # Write Header
+        header_row = []
         for key in COLUMN_ORDER:
-            if key in ['x19', 'x11a']:
+            if key in ['x19', 'x11a']:  # Skip image fields
                 continue
+            header_row.append(FIELD_LABELS.get(key, key))
+        ws.append(header_row)
 
-            if key == 'x6':
-                row_data.append(zone)
-            elif key == 'x7':
-                row_data.append(circle)
-            elif key == 'x8':
-                row_data.append(ward)
-            else:
-                val = None
-                model_field = MODEL_FIELD_MAP.get(key)
-                if model_field and hasattr(sub, model_field):
-                    model_val = getattr(sub, model_field)
-                    if model_val is not None and str(model_val).strip() != '':
-                        val = model_val
+        # Write Rows
+        for sub in submissions:
+            row_data = []
 
-                if val is None and sub.raw_data:
-                    val = get_field_value(sub.raw_data, key)
+            # Calculate Zone/Ward/Circle
+            zone, ward, circle = "N/A", "N/A", "N/A"
+            try:
+                if sub.latitude and sub.longitude and wards_data:
+                    z, w, c = get_admin_details_py(sub.latitude, sub.longitude, wards_data)
+                    if z and z != "N/A":
+                        zone, ward, circle = z, w, c
 
-                row_data.append(get_readable_value(key, val))
+                if (zone == "N/A" or not zone) and sub.raw_data:
+                    z = sub.raw_data.get('x6') or sub.raw_data.get('X6')
+                    w = sub.raw_data.get('x8') or sub.raw_data.get('X8')
+                    c = sub.raw_data.get('x7') or sub.raw_data.get('X7')
+                    if z or w or c:
+                        zone, ward, circle = z or "N/A", w or "N/A", c or "N/A"
 
-        # Append the row to the write-only sheet
-        ws.append(row_data)
+                if (zone == "N/A" or not zone) and sub.shop_name:
+                    s_name = sub.shop_name.lower().strip()
+                    for t in target_shops:
+                        t_name = (t.shop_name or "").lower().strip()
+                        if t_name and s_name and (t_name in s_name or s_name in t_name):
+                            zone = t.zone or "N/A"
+                            circle = t.circle or "N/A"
+                            ward = t.ward_name or t.ward_no or "N/A"
+                            break
 
-    # Set column widths (optional, but helps readability)
-    # In write-only mode, you can set column dimensions before saving
-    for col_idx in range(1, len(header_row) + 1):
-        col_letter = get_column_letter(col_idx)
-        ws.column_dimensions[col_letter].width = 20
+                if zone == "Airport":
+                    zone = "Shamshabad"
+            except Exception as e:
+                print(f"Error calculating admin details for {sub.kobo_id}: {e}")
 
-    # Save to a BytesIO buffer (or directly to HttpResponse)
-    output = BytesIO()
-    wb.save(output)
-    output.seek(0)
+            # Build row data
+            for key in COLUMN_ORDER:
+                if key in ['x19', 'x11a']:
+                    continue
 
-    response = HttpResponse(output.read(),
-                            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    response['Content-Disposition'] = f'attachment; filename="{filename}"'
-    return response
+                if key == 'x6':
+                    row_data.append(zone)
+                elif key == 'x7':
+                    row_data.append(circle)
+                elif key == 'x8':
+                    row_data.append(ward)
+                else:
+                    val = None
+                    try:
+                        model_field = MODEL_FIELD_MAP.get(key)
+                        if model_field and hasattr(sub, model_field):
+                            model_val = getattr(sub, model_field)
+                            if model_val is not None and str(model_val).strip() != '':
+                                val = model_val
+
+                        if val is None and sub.raw_data:
+                            val = get_field_value(sub.raw_data, key)
+
+                        row_data.append(get_readable_value(key, val))
+                    except Exception as e:
+                        print(f"Error processing field {key} for {sub.kobo_id}: {e}")
+                        row_data.append("")  # Append empty string if a single field fails
+
+            ws.append(row_data)
+
+        # Set column widths
+        for col_idx in range(1, len(header_row) + 1):
+            col_letter = get_column_letter(col_idx)
+            ws.column_dimensions[col_letter].width = 20
+
+        output = BytesIO()
+        wb.save(output)
+        output.seek(0)
+
+        response = HttpResponse(output.read(),
+                                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+
+    except Exception as e:
+        # If anything goes wrong, print to logs and return 500
+        import traceback
+        traceback.print_exc()
+        return HttpResponse(f"Excel Generation Error: {e}", status=500)
 
 # ==========================================
 # IMAGE PROXY
