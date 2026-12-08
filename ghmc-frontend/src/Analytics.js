@@ -201,7 +201,7 @@ function Analytics({ data }) {
 
         {/* ZONE WISE BAR CHART */}
         <div style={cardStyle}>
-          <h3 style={{ borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', margin: 0, color: '#1e293b' }}>Zone-wise Completed Sites</h3>
+          <h3 style={{ borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', margin: 0, color: '#1e293b' }}>Zone-Wise Completed Sites</h3>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '15px', overflowY: 'auto' }}>
             {zoneStats.map(([zone, count]) => (
               <div key={zone} style={{ display: 'flex', alignItems: 'center', fontSize: '13px' }}>

@@ -326,8 +326,9 @@ function App() {
     }
   };
 
-  const getAdminDetails = (lat, lon, raw_data, shop_name) => {
+    const getAdminDetails = (lat, lon, raw_data, shop_name) => {
     const isValid = (val) => val && typeof val === 'string' && val.trim() !== '' && val !== 'N/A';
+    const validTargetZones = SIX_ZONES.map(z => z.name.toLowerCase());
 
     if (lat && lon && wardsData && wardsData.features) {
       const pt = point([Number(lon), Number(lat)]);
@@ -344,7 +345,13 @@ function App() {
             const ward = props.Ward_Name || getVal("Ward_Name") || props.Name;
             const circle = getVal("Circle_Nam") || getVal("Circle_Name") || props.Circle_Name;
             let zone = normalizeZone(getVal("Zone_Name") || getVal("Zone") || props.Zone_Name);
-            if (isValid(ward) && isValid(zone)) return { ward, circle, zone };
+
+            // Ensure the found zone is one of our 6 target zones
+            if (isValid(ward) && isValid(zone) && validTargetZones.includes(zone.toLowerCase())) {
+              return { ward, circle, zone };
+            }
+            // If the point is found in a non-target zone (e.g. LB Nagar), we skip returning here
+            // and let the logic fall through to the nearest zone calculation below.
           }
         } catch (e) {}
       }
@@ -354,7 +361,7 @@ function App() {
         let z = normalizeZone(raw_data.x6 || raw_data.X6);
         let c = raw_data.x7 || raw_data.X7;
         let w = raw_data.x8 || raw_data.X8;
-        if (isValid(z) && z !== "N/A") {
+        if (isValid(z) && z !== "N/A" && validTargetZones.includes(z.toLowerCase())) {
             return { zone: z, circle: isValid(c) ? c : "Unassigned Circle", ward: isValid(w) ? w : "Unassigned Ward" };
         }
     }
@@ -369,12 +376,15 @@ function App() {
             let z = normalizeZone(target.zone);
             let c = target.circle;
             let w = target.ward_name || target.ward_no;
-            if (isValid(z)) {
+            if (isValid(z) && validTargetZones.includes(z.toLowerCase())) {
                 return { zone: z, circle: isValid(c) ? c : "Unassigned Circle", ward: isValid(w) ? w : "Unassigned Ward" };
             }
         }
     }
 
+    // --- ABSOLUTE FALLBACK FOR NON-TARGET ZONES ---
+    // If we reach here, the point is either outside the 6 zones or missing data.
+    // We will calculate the nearest of the 6 zones and assign it there.
     if (lat && lon) {
         const numLat = Number(lat);
         const numLon = Number(lon);
@@ -389,7 +399,11 @@ function App() {
             }
         });
 
-        return { zone: nearestZoneName, circle: "Nearest Assigned Circle", ward: "Nearest Assigned Ward" };
+        return {
+            zone: nearestZoneName,
+            circle: "Nearest Assigned Circle",
+            ward: "Nearest Assigned Ward"
+        };
     }
 
     return { zone: "Shamshabad", circle: "Unassigned Circle", ward: "Unassigned Ward" };
