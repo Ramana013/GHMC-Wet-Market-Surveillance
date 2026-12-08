@@ -189,7 +189,7 @@ function Analytics({ data }) {
 
         <div style={{ flex: 1, backgroundColor: 'white', borderRadius: '8px', padding: '15px 20px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', borderLeft: '4px solid #10b981', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <p style={{ margin: 0, fontSize: '13px', color: '#64748b', fontWeight: 'bold' }}>Days Worked</p>
+            <p style={{ margin: 0, fontSize: '13px', color: '#64748b', fontWeight: 'bold' }}>Days Worked Till Date</p>
             <p style={{ margin: '5px 0 0 0', fontSize: '12px', color: '#94a3b8' }}>Based on submitted surveys</p>
           </div>
           <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#10b981' }}>{workingDaysStats.worked}</div>
@@ -217,7 +217,12 @@ function Analytics({ data }) {
 
         {/* OFFICER WISE BAR CHART */}
         <div style={cardStyle}>
-          <h3 style={{ borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', margin: 0, color: '#1e293b' }}>Zonal Officer-Wise Completed Sites</h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #e2e8f0', paddingBottom: '10px' }}>
+            <h3 style={{ margin: 0, color: '#1e293b' }}>Zonal Officer-Wise Completed Sites</h3>
+            <span style={{ backgroundColor: '#f1f5f9', padding: '4px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold', color: '#334155' }}>
+                            Total Zonal Officers: {officerStats.length}
+            </span>
+          </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '15px', overflowY: 'auto', maxHeight: '260px', paddingRight: '5px' }}>
             {officerStats.map(([officer, count]) => (
               <div key={officer} style={{ display: 'flex', alignItems: 'center', fontSize: '13px' }}>
@@ -233,7 +238,12 @@ function Analytics({ data }) {
 
         {/* ENUMERATOR WISE BAR CHART */}
         <div style={cardStyle}>
-          <h3 style={{ borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', margin: 0, color: '#1e293b' }}>Enumerator-Wise Completed Sites</h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #e2e8f0', paddingBottom: '10px' }}>
+            <h3 style={{ margin: 0, color: '#1e293b' }}>Enumerator-Wise Completed Sites</h3>
+            <span style={{ backgroundColor: '#f1f5f9', padding: '4px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold', color: '#334155' }}>
+             Total Enumerators: {enumeratorStats.length}
+            </span>
+          </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '15px', overflowY: 'auto', maxHeight: '260px', paddingRight: '5px' }}>
             {enumeratorStats.map(([enumerator, count]) => (
               <div key={enumerator} style={{ display: 'flex', alignItems: 'center', fontSize: '13px' }}>

@@ -214,12 +214,10 @@ function App() {
 
   const [lastSyncTime, setLastSyncTime] = useState(localStorage.getItem('lastSync') || 'N/A');
 
-  // Changed default to false so Full Map opens first
   const [view6ZonesOnly, setView6ZonesOnly] = useState(false);
   const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' ? window.innerWidth <= 768 : false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
-  // New state for Full Data View Filters
   const [fullDataFilters, setFullDataFilters] = useState({ stallId: '', shopName: '' });
 
   const [filters, setFilters] = useState({
@@ -251,12 +249,12 @@ function App() {
     const fetchDashboardData = () => {
     Promise.all([axios.get(`/api/submissions/?t=${new Date().getTime()}`), axios.get('/api/target-shops/')])
     .then(([subRes, targetRes]) => {
-      // Sort strictly numerically by kobo_id ascending
+      // Sort strictly numerically by kobo_id DESCENDING (Newest first)
       const sortedData = subRes.data.sort((a, b) => {
         const idA = Number(a.kobo_id);
         const idB = Number(b.kobo_id);
-        if (!isNaN(idA) && !isNaN(idB)) return idA - idB;
-        return String(a.kobo_id).localeCompare(String(b.kobo_id), undefined, { numeric: true });
+        if (!isNaN(idA) && !isNaN(idB)) return idB - idA;
+        return String(b.kobo_id).localeCompare(String(a.kobo_id), undefined, { numeric: true });
       });
       setSubmissions(sortedData);
       setTargetShops(targetRes.data);
@@ -295,8 +293,15 @@ function App() {
     if (isExporting) return;
     setIsExporting(true);
     try {
-      const recordIds = dataToExport.map(sub => sub.kobo_id);
+      // Sort the data explicitly by Record ID ASCENDING (Lowest first) before exporting
+      const sortedExportData = [...dataToExport].sort((a, b) => {
+        const idA = Number(a.kobo_id);
+        const idB = Number(b.kobo_id);
+        if (!isNaN(idA) && !isNaN(idB)) return idA - idB;
+        return String(a.kobo_id).localeCompare(String(b.kobo_id), undefined, { numeric: true });
+      });
 
+      const recordIds = sortedExportData.map(sub => sub.kobo_id);
       const now = new Date();
       const dateStr = now.toISOString().split('T')[0];
       const timeStr = now.toTimeString().split(' ')[0].replace(/:/g, '-');
@@ -442,33 +447,6 @@ function App() {
   const moderateRiskCount = processedSubmissions.filter(s => s.risk_level === 'Moderate').length;
   const veryHighRiskCount = processedSubmissions.filter(s => s.risk_level === 'Very High').length;
 
-  // DYNAMIC RISK COUNTS FOR ZONES (Used in Panel 2)
-  const getZoneRiskCounts = () => {
-    // If a specific zone is selected in filters, show stats for that zone
-    if (filters.zone) {
-      const zoneSubs = processedSubmissions.filter(s => s.calculatedZone === filters.zone);
-      return {
-        low: zoneSubs.filter(s => s.risk_level === 'Low').length,
-        moderate: zoneSubs.filter(s => s.risk_level === 'Moderate').length,
-        high: zoneSubs.filter(s => s.risk_level === 'High').length,
-        veryHigh: zoneSubs.filter(s => s.risk_level === 'Very High').length,
-      };
-    }
-
-    // Otherwise, show stats across all 6 zones
-    const allSixZonesSubs = processedSubmissions.filter(s =>
-      SIX_ZONES.some(z => z.name.toLowerCase() === (s.calculatedZone || "").toLowerCase())
-    );
-
-    return {
-      low: allSixZonesSubs.filter(s => s.risk_level === 'Low').length,
-      moderate: allSixZonesSubs.filter(s => s.risk_level === 'Moderate').length,
-      high: allSixZonesSubs.filter(s => s.risk_level === 'High').length,
-      veryHigh: allSixZonesSubs.filter(s => s.risk_level === 'Very High').length,
-    };
-  };
-  const zoneRiskStats = getZoneRiskCounts();
-
   const indexOfLastItem = currentPage * itemsPerPage;
   const currentTableData = filteredSubmissions.slice(indexOfLastItem - itemsPerPage, indexOfLastItem);
   const totalPages = Math.ceil(filteredSubmissions.length / itemsPerPage);
@@ -531,7 +509,15 @@ function App() {
     const fullDataItemsPerPage = 50;
     const indexOfLastFullDataItem = fullDataCurrentPage * fullDataItemsPerPage;
     const indexOfFirstFullDataItem = indexOfLastFullDataItem - fullDataItemsPerPage;
-    const currentFullData = filteredFullDataSubmissions.slice(indexOfFirstFullDataItem, indexOfLastFullDataItem);
+    // Sort the full data explicitly by Record ID ASCENDING (Lowest first)
+    const sortedFullData = [...filteredFullDataSubmissions].sort((a, b) => {
+      const idA = Number(a.kobo_id);
+      const idB = Number(b.kobo_id);
+      if (!isNaN(idA) && !isNaN(idB)) return idA - idB;
+      return String(a.kobo_id).localeCompare(String(b.kobo_id), undefined, { numeric: true });
+    });
+
+    const currentFullData = sortedFullData.slice(indexOfFirstFullDataItem, indexOfLastFullDataItem);
     const totalFullDataPages = Math.ceil(filteredFullDataSubmissions.length / fullDataItemsPerPage);
 
     return (
@@ -543,7 +529,7 @@ function App() {
             {/* NEW FILTERS BESIDE EXPORT BUTTON */}
             <input
               type="text"
-              placeholder="Filter by Stall ID..."
+              placeholder="Filter by Record ID..."
               value={fullDataFilters.stallId}
               onChange={(e) => setFullDataFilters({...fullDataFilters, stallId: e.target.value})}
               style={{ padding: '8px 12px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '13px' }}
@@ -570,7 +556,7 @@ function App() {
                 {COLUMN_ORDER.map(key => (<th key={key} style={{ padding: '10px', whiteSpace: 'nowrap' }}>{FIELD_LABELS[key] || key}</th>))}
               </tr>
             </thead>
-            <tbody>
+                        <tbody>
               {currentFullData.map(sub => {
                 const details = getAdminDetails(sub.latitude, sub.longitude, sub.raw_data, sub.shop_name);
                 return (
@@ -591,6 +577,8 @@ function App() {
                           {sub.kobo_id ? <SafeImage recordId={sub.kobo_id} fieldName="x11a" alt="License" onClick={setModalImage} style={{ height: '60px', width: '60px', objectFit: 'cover', borderRadius: '4px' }} /> : ""}
                         </td>
                       );
+
+                      // REVERTED: Fetch raw value and translate it based on FIELD_CHOICES
                       let cellValue = getFieldValue(sub.raw_data, key);
                       cellValue = getReadableValue(key, cellValue);
                       return <td key={key} style={{ padding: '8px', maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={cellValue}>{cellValue}</td>;
@@ -713,7 +701,7 @@ function App() {
               <div style={{ backgroundColor: '#dbeafe', padding: '4px', borderRadius: '50%', color: theme.blue }}><IconTarget size={16}/></div>
               <p style={{ margin: 0, fontSize: isMobile ? '9px' : '11px', color: theme.textMuted, fontWeight: 'bold' }}>Wet Market Sites Assessed</p>
            </div>
-           <h3 style={{ margin: '0 0 2px 0', fontSize: isMobile ? '18px' : '22px', color: theme.navy }}>{completedCount} <span style={{ fontSize: '12px', color: theme.textMuted, fontWeight: 'normal' }}>/ {totalCount}</span></h3>
+           <h3 style={{ margin: '0 0 2px 0', fontSize: isMobile ? '18px' : '22px', color: theme.navy }}>{completedCount} <span style={{ fontSize: '12px', color: theme.textMuted, fontWeight: 'normal' }}>/ {totalCount} <span style={{ fontSize: '9px', color: theme.success, fontWeight: 'bold' }}>(Google Verified)</span></span></h3>
            <p style={{ margin: 0, fontSize: '10px', color: theme.blue, fontWeight: 'bold' }}>{totalCount > 0 ? Math.round((completedCount/totalCount)*100) : 0}% of target</p>
         </div>
 
@@ -899,7 +887,7 @@ function App() {
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Circle</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Officer</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Submitted By</th>
-                        <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Overall Score</th>
+                        <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Overall Score %</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Risk</th>
                       </tr>
                     </thead>
@@ -917,8 +905,25 @@ function App() {
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>{sub.calculatedCircle}</td>
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>{sub.zonal_officer_name || "N/A"}</td>
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>{sub.submitted_by || "N/A"}</td>
-
-                            <td style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>{overallPct}</td>
+                            <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <span style={{ fontWeight: 'bold', color: theme.navy }}>
+                                  {overallPct !== 'N/A' && !isNaN(overallPct) ? Number(overallPct).toFixed(1) : overallPct}
+                                </span>
+                                {overallPct !== 'N/A' && overallPct !== undefined && (
+                                  <span style={{
+                                    fontSize: '10px',
+                                    fontWeight: 'bold',
+                                    color: theme.blue,
+                                    backgroundColor: '#dbeafe',
+                                    padding: '2px 6px',
+                                    borderRadius: '4px'
+                                  }}>
+                                    %
+                                  </span>
+                                )}
+                              </div>
+                            </td>
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>
                               <span style={{ backgroundColor: getRiskColor(sub.risk_level)+'20', color: getRiskColor(sub.risk_level), padding: '4px 8px', borderRadius: '4px', fontWeight: 'bold', fontSize: '11px' }}>
                                 {sub.risk_level || "N/A"}
@@ -1068,29 +1073,34 @@ function App() {
                   </>
                 ) : (
                   <>
-                    {/* MAP LEGEND FOR FULL VIEW */}
+                    {/* MAP LEGEND FOR FULL VIEW + SHOP COUNT */}
                     <div style={{
-                      display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: isMobile ? '8px 12px' : '16px',
+                      display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: isMobile ? '8px 12px' : '16px',
                       padding: '8px 14px', backgroundColor: 'white', borderRadius: '6px',
                       marginBottom: '10px', boxShadow: '0 1px 2px rgba(0,0,0,0.06)',
                       fontSize: isMobile ? '10px' : '11px', flexShrink: 0, border: `1px solid ${theme.border}`
                     }}>
-                      <span style={{ fontWeight: 'bold', color: theme.textMuted, letterSpacing: '0.3px' }}>MAP LEGEND:</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '5px', color: theme.textMain }}>
-                        <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#10b981', display: 'inline-block', flexShrink: 0 }}></span>
-                        Low Risk
-                      </span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '5px', color: theme.textMain }}>
-                        <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#f59e0b', display: 'inline-block', flexShrink: 0 }}></span>
-                        Moderate Risk
-                      </span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '5px', color: theme.textMain }}>
-                        <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#ef4444', display: 'inline-block', flexShrink: 0 }}></span>
-                        High Risk
-                      </span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '5px', color: theme.textMain }}>
-                        <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#800000', display: 'inline-block', flexShrink: 0 }}></span>
-                        Very High Risk
+                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: isMobile ? '8px 12px' : '16px' }}>
+                        <span style={{ fontWeight: 'bold', color: theme.textMuted, letterSpacing: '0.3px' }}>MAP LEGEND:</span>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: '5px', color: theme.textMain }}>
+                          <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#10b981', display: 'inline-block', flexShrink: 0 }}></span>
+                          Low Risk
+                        </span>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: '5px', color: theme.textMain }}>
+                          <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#f59e0b', display: 'inline-block', flexShrink: 0 }}></span>
+                          Moderate Risk
+                        </span>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: '5px', color: theme.textMain }}>
+                          <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#ef4444', display: 'inline-block', flexShrink: 0 }}></span>
+                          High Risk
+                        </span>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: '5px', color: theme.textMain }}>
+                          <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#800000', display: 'inline-block', flexShrink: 0 }}></span>
+                          Very High Risk
+                        </span>
+                      </div>
+                      <span style={{ fontWeight: 'bold', color: theme.navy, backgroundColor: '#f1f5f9', padding: '4px 10px', borderRadius: '4px' }}>
+                        Showing {filteredSubmissions.length} shops
                       </span>
                     </div>
 
