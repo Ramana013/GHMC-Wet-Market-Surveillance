@@ -10,7 +10,6 @@ import AnalyticsTab from './AnalyticsTab';
 import TargetStatusTab from './TargetStatusTab';
 
 // --- IMPORT LOGO FROM SRC FOLDER ---
-// Make sure you move pwa-512x512.png inside the 'src/images' folder
 import logoPwa from './images/pwa-512x512.png';
 import logoJsi from './images/jsi-india.png';
 import logoShare from './images/share-india.png';
@@ -215,9 +214,13 @@ function App() {
 
   const [lastSyncTime, setLastSyncTime] = useState(localStorage.getItem('lastSync') || 'N/A');
 
-  const [view6ZonesOnly, setView6ZonesOnly] = useState(true);
+  // Changed default to false so Full Map opens first
+  const [view6ZonesOnly, setView6ZonesOnly] = useState(false);
   const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' ? window.innerWidth <= 768 : false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+
+  // New state for Full Data View Filters
+  const [fullDataFilters, setFullDataFilters] = useState({ stallId: '', shopName: '' });
 
   const [filters, setFilters] = useState({
     date: '', shopName: '', zone: '', ward: '', circle: '',
@@ -245,8 +248,8 @@ function App() {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  const fetchDashboardData = () => {
-    Promise.all([axios.get('/api/submissions/'), axios.get('/api/target-shops/')])
+    const fetchDashboardData = () => {
+    Promise.all([axios.get(`/api/submissions/?t=${new Date().getTime()}`), axios.get('/api/target-shops/')])
     .then(([subRes, targetRes]) => {
       // Sort strictly numerically by kobo_id ascending
       const sortedData = subRes.data.sort((a, b) => {
@@ -416,7 +419,6 @@ function App() {
     return matchDate && matchShop && matchZone && matchWard && matchCircle && matchOfficer && matchSubmittedBy && matchRisk;
   });
 
-  // Strictly using targetShops.length to ensure it displays 2854 and doesn't add extra logic
   const completedCount = processedSubmissions.length;
   const totalCount = targetShops.length > 0 ? targetShops.length : completedCount;
   const remainingCount = Math.max(0, totalCount - completedCount);
@@ -425,6 +427,33 @@ function App() {
   const lowRiskCount = processedSubmissions.filter(s => s.risk_level === 'Low').length;
   const moderateRiskCount = processedSubmissions.filter(s => s.risk_level === 'Moderate').length;
   const veryHighRiskCount = processedSubmissions.filter(s => s.risk_level === 'Very High').length;
+
+  // DYNAMIC RISK COUNTS FOR ZONES (Used in Panel 2)
+  const getZoneRiskCounts = () => {
+    // If a specific zone is selected in filters, show stats for that zone
+    if (filters.zone) {
+      const zoneSubs = processedSubmissions.filter(s => s.calculatedZone === filters.zone);
+      return {
+        low: zoneSubs.filter(s => s.risk_level === 'Low').length,
+        moderate: zoneSubs.filter(s => s.risk_level === 'Moderate').length,
+        high: zoneSubs.filter(s => s.risk_level === 'High').length,
+        veryHigh: zoneSubs.filter(s => s.risk_level === 'Very High').length,
+      };
+    }
+
+    // Otherwise, show stats across all 6 zones
+    const allSixZonesSubs = processedSubmissions.filter(s =>
+      SIX_ZONES.some(z => z.name.toLowerCase() === (s.calculatedZone || "").toLowerCase())
+    );
+
+    return {
+      low: allSixZonesSubs.filter(s => s.risk_level === 'Low').length,
+      moderate: allSixZonesSubs.filter(s => s.risk_level === 'Moderate').length,
+      high: allSixZonesSubs.filter(s => s.risk_level === 'High').length,
+      veryHigh: allSixZonesSubs.filter(s => s.risk_level === 'Very High').length,
+    };
+  };
+  const zoneRiskStats = getZoneRiskCounts();
 
   const indexOfLastItem = currentPage * itemsPerPage;
   const currentTableData = filteredSubmissions.slice(indexOfLastItem - itemsPerPage, indexOfLastItem);
@@ -473,30 +502,62 @@ function App() {
     };
   };
 
-  // ==========================================
+  // Filter for Full Data View
+  const filteredFullDataSubmissions = submissions.filter(sub => {
+    const matchStall = !fullDataFilters.stallId || String(sub.kobo_id).toLowerCase().includes(fullDataFilters.stallId.toLowerCase()) || String(sub.stall_id || '').toLowerCase().includes(fullDataFilters.stallId.toLowerCase());
+    const matchShopName = !fullDataFilters.shopName || String(sub.shop_name || '').toLowerCase().includes(fullDataFilters.shopName.toLowerCase());
+    return matchStall && matchShopName;
+  });
+
+   // ==========================================
   // FULL DATA VIEW MODAL
   // ==========================================
   if (showFullData) {
+    const fullDataCurrentPage = currentPage;
+    const fullDataItemsPerPage = 50;
+    const indexOfLastFullDataItem = fullDataCurrentPage * fullDataItemsPerPage;
+    const indexOfFirstFullDataItem = indexOfLastFullDataItem - fullDataItemsPerPage;
+    const currentFullData = filteredFullDataSubmissions.slice(indexOfFirstFullDataItem, indexOfLastFullDataItem);
+    const totalFullDataPages = Math.ceil(filteredFullDataSubmissions.length / fullDataItemsPerPage);
+
     return (
       <div style={{ padding: isMobile ? '10px' : '20px', backgroundColor: '#f9f9f9', minHeight: '100vh', fontFamily: 'Arial, sans-serif' }}>
         <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? '10px' : '0', justifyContent: 'space-between', marginBottom: '20px', alignItems: isMobile ? 'stretch' : 'center' }}>
-          <h2 style={{ margin: 0, fontSize: isMobile ? '16px' : '24px' }}>Full REDCap Data ({submissions.length} Records)</h2>
-          <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: '8px' }}>
-            <button onClick={() => handleExport(submissions)} disabled={isExporting} style={{ marginRight: isMobile ? '0' : '10px', padding: '10px 20px', backgroundColor: isExporting ? '#95a5a6' : '#3498db', color: 'white', border: 'none', borderRadius: '4px', cursor: isExporting ? 'not-allowed' : 'pointer', fontWeight: 'bold' }}>
+          <h2 style={{ margin: 0, fontSize: isMobile ? '16px' : '24px' }}>Full REDCap Data ({filteredFullDataSubmissions.length} Records)</h2>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
+            {/* NEW FILTERS BESIDE EXPORT BUTTON */}
+            <input
+              type="text"
+              placeholder="Filter by Stall ID..."
+              value={fullDataFilters.stallId}
+              onChange={(e) => setFullDataFilters({...fullDataFilters, stallId: e.target.value})}
+              style={{ padding: '8px 12px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+            />
+            <input
+              type="text"
+              placeholder="Filter by Shop Name..."
+              value={fullDataFilters.shopName}
+              onChange={(e) => setFullDataFilters({...fullDataFilters, shopName: e.target.value})}
+              style={{ padding: '8px 12px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+            />
+
+            <button onClick={() => handleExport(filteredFullDataSubmissions)} disabled={isExporting} style={{ marginRight: isMobile ? '0' : '10px', padding: '10px 20px', backgroundColor: isExporting ? '#95a5a6' : '#3498db', color: 'white', border: 'none', borderRadius: '4px', cursor: isExporting ? 'not-allowed' : 'pointer', fontWeight: 'bold' }}>
               {isExporting ? '⏳ Exporting...' : '⬇️ Export Full Excel'}
             </button>
             <button onClick={() => setShowFullData(false)} style={{ padding: '10px 20px', backgroundColor: '#e74c3c', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>✖ Close</button>
           </div>
         </div>
-        <div style={{ overflowX: 'auto', backgroundColor: 'white', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
+
+        <div style={{ overflowX: 'auto', backgroundColor: 'white', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', maxHeight: '70vh' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: isMobile ? '10px' : '12px' }}>
             <thead>
-              <tr style={{ backgroundColor: '#2c3e50', color: 'white', textAlign: 'left', position: 'sticky', top: 0 }}>
+              <tr style={{ backgroundColor: '#2c3e50', color: 'white', textAlign: 'left', position: 'sticky', top: 0, zIndex: 2 }}>
                 {COLUMN_ORDER.map(key => (<th key={key} style={{ padding: '10px', whiteSpace: 'nowrap' }}>{FIELD_LABELS[key] || key}</th>))}
               </tr>
             </thead>
             <tbody>
-              {submissions.map(sub => {
+              {currentFullData.map(sub => {
                 const details = getAdminDetails(sub.latitude, sub.longitude, sub.raw_data, sub.shop_name);
                 return (
                   <tr key={sub.kobo_id} style={{ borderBottom: '1px solid #eee' }}>
@@ -526,6 +587,19 @@ function App() {
             </tbody>
           </table>
         </div>
+
+        {/* PAGINATION FOR FULL DATA */}
+        <div style={{ marginTop: '15px', display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? '10px' : '0', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: '13px', color: '#64748b' }}>
+            Showing {filteredFullDataSubmissions.length > 0 ? indexOfFirstFullDataItem + 1 : 0} - {Math.min(indexOfLastFullDataItem, filteredFullDataSubmissions.length)} of {filteredFullDataSubmissions.length} records
+          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <button onClick={() => setCurrentPage(p => Math.max(p - 1, 1))} disabled={fullDataCurrentPage === 1} style={{ padding: '6px 12px', cursor: fullDataCurrentPage === 1 ? 'not-allowed' : 'pointer', backgroundColor: 'white', border: '1px solid #e2e8f0', borderRadius: '4px', fontSize: '13px', fontWeight: 'bold', color: fullDataCurrentPage === 1 ? '#94a3b8' : '#2563eb' }}>Previous</button>
+            <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#0f172a' }}>Page {fullDataCurrentPage} of {totalFullDataPages || 1}</span>
+            <button onClick={() => setCurrentPage(p => Math.min(p + 1, totalFullDataPages))} disabled={fullDataCurrentPage === totalFullDataPages || totalFullDataPages === 0} style={{ padding: '6px 12px', cursor: (fullDataCurrentPage === totalFullDataPages || totalFullDataPages === 0) ? 'not-allowed' : 'pointer', backgroundColor: 'white', border: '1px solid #e2e8f0', borderRadius: '4px', fontSize: '13px', fontWeight: 'bold', color: (fullDataCurrentPage === totalFullDataPages || totalFullDataPages === 0) ? '#94a3b8' : '#2563eb' }}>Next</button>
+          </div>
+        </div>
+
         {modalImage && (
           <div style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', backgroundColor: 'rgba(0,0,0,0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 9999, cursor: 'zoom-out' }} onClick={() => setModalImage(null)}>
             <div style={{ position: 'relative', maxWidth: '90vw', maxHeight: '90vh' }} onClick={(e) => e.stopPropagation()}>
@@ -537,7 +611,6 @@ function App() {
       </div>
     );
   }
-
   // ==========================================
   // MAIN DASHBOARD
   // ==========================================
@@ -548,19 +621,18 @@ function App() {
       <header style={{ backgroundColor: theme.navy, color: 'white', padding: isMobile ? '10px 15px' : '12px 30px', display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? '10px' : '0', justifyContent: 'space-between', alignItems: isMobile ? 'stretch' : 'center', flexShrink: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
 
-           {/* LEFT SIDE: PWA Logo */}
-           <div style={{ backgroundColor: 'white', padding: '5px', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '40px', minHeight: '40px' }}>
+                      {/* LEFT SIDE: PWA Logo (White space removed) */}
+           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '40px', minHeight: '40px' }}>
              <img
                src={logoPwa}
                alt="Project Soham Logo"
-               style={{ height: '30px', width: '30px', objectFit: 'contain' }}
+               style={{ height: '50px', width: 'auto', objectFit: 'contain', filter: 'drop-shadow(0px 2px 4px rgba(0,0,0,0.2))' }}
              />
            </div>
-
            {/* CENTER: Project Name */}
            <div>
               <h1 style={{ margin: 0, fontSize: isMobile ? '16px' : '20px', fontWeight: 'bold' }}>PROJECT SOHAM</h1>
-              <p style={{ margin: 0, fontSize: '12px', color: '#cbd5e1' }}>Hyderabad Wet Market Surveillance</p>
+              <p style={{ margin: 0, fontSize: '12px', color: '#cbd5e1' }}>Hyderabad Wet Market Surveillance Dashboard</p>
            </div>
 
            {/* RIGHT SIDE: JSI & Share India Logos */}
@@ -603,7 +675,7 @@ function App() {
         <div style={{ marginLeft: isMobile ? '0' : 'auto', display: 'flex', flexWrap: isMobile ? 'wrap' : 'nowrap', alignItems: 'center', gap: '10px', padding: isMobile ? '8px 0' : '8px 0', width: isMobile ? '100%' : 'auto' }}>
            {activeTab === 'map' && (
              <button onClick={() => setView6ZonesOnly(!view6ZonesOnly)} style={{ padding: '6px 12px', backgroundColor: view6ZonesOnly ? theme.danger : 'white', color: view6ZonesOnly ? 'white' : theme.textMain, border: `1px solid ${theme.border}`, borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', fontSize: '12px' }}>
-               {view6ZonesOnly ? 'Show Overall Map' : 'Show 6 Key Zones'}
+               {view6ZonesOnly ? 'GHMC Map View' : 'Zone-Wise Map View'}
              </button>
            )}
 
@@ -625,7 +697,7 @@ function App() {
         <div style={{ flex: isMobile ? '1 1 45%' : 1, minWidth: isMobile ? '140px' : '200px', padding: '10px 15px', backgroundColor: '#f8fafc', borderRadius: '8px', borderLeft: `4px solid ${theme.blue}`, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
               <div style={{ backgroundColor: '#dbeafe', padding: '4px', borderRadius: '50%', color: theme.blue }}><IconTarget size={16}/></div>
-              <p style={{ margin: 0, fontSize: isMobile ? '9px' : '11px', color: theme.textMuted, fontWeight: 'bold' }}>Wet market Sites Assessed</p>
+              <p style={{ margin: 0, fontSize: isMobile ? '9px' : '11px', color: theme.textMuted, fontWeight: 'bold' }}>Wet Market Sites Assessed</p>
            </div>
            <h3 style={{ margin: '0 0 2px 0', fontSize: isMobile ? '18px' : '22px', color: theme.navy }}>{completedCount} <span style={{ fontSize: '12px', color: theme.textMuted, fontWeight: 'normal' }}>/ {totalCount}</span></h3>
            <p style={{ margin: 0, fontSize: '10px', color: theme.blue, fontWeight: 'bold' }}>{totalCount > 0 ? Math.round((completedCount/totalCount)*100) : 0}% of target</p>
@@ -641,16 +713,44 @@ function App() {
            <span style={{ fontSize: '10px', color: theme.success, fontWeight: 'bold', backgroundColor: '#dcfce7', padding: '2px 6px', borderRadius: '4px', alignSelf: 'flex-start' }}>COMPLETE</span>
         </div>
 
-        {/* KPI 3: Tier-wise markets */}
+                {/* KPI 3: Tier-wise markets */}
         <div style={{ flex: isMobile ? '1 1 45%' : 1, minWidth: isMobile ? '140px' : '180px', padding: '10px 15px', backgroundColor: '#f8fafc', borderRadius: '8px', borderLeft: `4px solid ${theme.warning}`, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
               <div style={{ backgroundColor: '#fef3c7', padding: '4px', borderRadius: '50%', color: theme.warning }}><IconDashboard size={16}/></div>
               <p style={{ margin: 0, fontSize: isMobile ? '9px' : '11px', color: theme.textMuted, fontWeight: 'bold' }}>Tier-wise Markets</p>
            </div>
-           <div style={{ fontSize: '11px', color: theme.textMain, lineHeight: '1.4' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>🟡 Tier 1</span> <strong>{Math.floor(totalCount * 0.3)}</strong></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>🟢 Tier 2</span> <strong>{Math.floor(totalCount * 0.5)}</strong></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>🟤 Tier 3</span> <strong>{Math.floor(totalCount * 0.2)}</strong></div>
+           <div style={{ fontSize: '11px', color: theme.textMain, lineHeight: '1.6', marginTop: '4px' }}>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <div style={{ backgroundColor: '#fef3c7', padding: '2px', borderRadius: '50%', display: 'flex' }}>
+                    <svg width="10" height="10" fill="#d97706" viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
+                  </div>
+                  <span>Tier 1</span>
+                </div>
+                <strong>{Math.floor(totalCount * 0.3)}</strong>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <div style={{ backgroundColor: '#dcfce7', padding: '2px', borderRadius: '50%', display: 'flex' }}>
+                    <svg width="10" height="10" fill="#10b981" viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
+                  </div>
+                  <span>Tier 2</span>
+                </div>
+                <strong>{Math.floor(totalCount * 0.5)}</strong>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <div style={{ backgroundColor: '#f5f5f4', padding: '2px', borderRadius: '50%', display: 'flex' }}>
+                    <svg width="10" height="10" fill="#78716c" viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
+                  </div>
+                  <span>Tier 3</span>
+                </div>
+                <strong>{Math.floor(totalCount * 0.2)}</strong>
+              </div>
+
            </div>
         </div>
 
@@ -777,6 +877,7 @@ function App() {
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: isMobile ? '11px' : '13px', minWidth: isMobile ? '800px' : 'auto' }}>
                     <thead style={{ position: 'sticky', top: 0, backgroundColor: '#f8fafc', zIndex: 1 }}>
                       <tr style={{ textAlign: 'left', color: 'black', borderBottom: `2px solid ${theme.border}` }}>
+                        <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Stall ID</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Date</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Shop Name</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Zone</th>
@@ -784,18 +885,17 @@ function App() {
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Circle</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Officer</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Submitted By</th>
-                        <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Domain-wise Score</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Overall Score</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Risk</th>
                       </tr>
                     </thead>
                     <tbody>
                       {currentTableData.map(sub => {
-                        const domainKeys = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'];
                         let overallPct = sub.raw_data?.['overall_pct'] || sub.raw_data?.['wri'] || 'N/A';
 
                         return (
                           <tr key={sub.kobo_id} style={{ borderBottom: `1px solid ${theme.border}`, backgroundColor: 'white' }}>
+                            <td style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold', color: theme.textMuted }}>{sub.kobo_id || "N/A"}</td>
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px', color: theme.textMuted }}>{sub.date_of_assessment || "N/A"}</td>
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold', color: theme.navy }}>{sub.shop_name || "N/A"}</td>
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>{sub.calculatedZone}</td>
@@ -803,43 +903,6 @@ function App() {
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>{sub.calculatedCircle}</td>
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>{sub.zonal_officer_name || "N/A"}</td>
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>{sub.submitted_by || "N/A"}</td>
-
-                            <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>
-                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
-                                {domainKeys.map(d => {
-                                  let score = sub.raw_data?.[`pct_${d}`];
-                                  if (!score) return null;
-
-                                  let displayScore = Number(score) % 1 === 0 ? score : Number(score).toFixed(1);
-
-                                  const domainColors = {
-                                    'a': '#ffe4e6', 'b': '#ffedd5', 'c': '#fef3c7', 'd': '#ecfccb',
-                                    'e': '#dcfce7', 'f': '#ccfbf1', 'g': '#e0f2fe', 'h': '#ede9fe',
-                                    'i': '#fae8ff', 'j': '#fce7f3', 'k': '#f1f5f9', 'l': '#fffbeb'
-                                  };
-
-                                  const textColors = {
-                                    'a': '#9f1239', 'b': '#9a3412', 'c': '#854d0e', 'd': '#3f6212',
-                                    'e': '#166534', 'f': '#115e59', 'g': '#075985', 'h': '#5b21b6',
-                                    'i': '#86198f', 'j': '#9d174d', 'k': '#334155', 'l': '#b45309'
-                                  };
-
-                                  return (
-                                    <span key={d} style={{
-                                      backgroundColor: domainColors[d],
-                                      color: textColors[d],
-                                      padding: '2px 6px',
-                                      borderRadius: '4px',
-                                      fontSize: '10px',
-                                      fontWeight: 'bold',
-                                      border: `1px solid ${textColors[d]}20`
-                                    }}>
-                                      {d.toUpperCase()}: {displayScore}
-                                    </span>
-                                  );
-                                })}
-                              </div>
-                            </td>
 
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>{overallPct}</td>
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>
@@ -990,68 +1053,126 @@ function App() {
                     </div>
                   </>
                 ) : (
-                  <div style={{ height: isMobile ? '50vh' : '70vh', width: '100%', borderRadius: '8px', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', position: 'relative' }}>
-                      <MapContainer center={[17.3850, 78.4867]} zoom={11} style={{ height: '100%', width: '100%' }}>
-                        <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution='&copy; OSM' referrerPolicy="origin" />
+                  <>
+                    {/* MAP LEGEND FOR FULL VIEW */}
+                    <div style={{
+                      display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: isMobile ? '8px 12px' : '16px',
+                      padding: '8px 14px', backgroundColor: 'white', borderRadius: '6px',
+                      marginBottom: '10px', boxShadow: '0 1px 2px rgba(0,0,0,0.06)',
+                      fontSize: isMobile ? '10px' : '11px', flexShrink: 0, border: `1px solid ${theme.border}`
+                    }}>
+                      <span style={{ fontWeight: 'bold', color: theme.textMuted, letterSpacing: '0.3px' }}>MAP LEGEND:</span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '5px', color: theme.textMain }}>
+                        <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#10b981', display: 'inline-block', flexShrink: 0 }}></span>
+                        Low Risk
+                      </span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '5px', color: theme.textMain }}>
+                        <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#f59e0b', display: 'inline-block', flexShrink: 0 }}></span>
+                        Moderate Risk
+                      </span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '5px', color: theme.textMain }}>
+                        <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#ef4444', display: 'inline-block', flexShrink: 0 }}></span>
+                        High Risk
+                      </span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '5px', color: theme.textMain }}>
+                        <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#800000', display: 'inline-block', flexShrink: 0 }}></span>
+                        Very High Risk
+                      </span>
+                    </div>
 
-                        <MapZoomHandler filters={filters} filteredSubmissions={filteredSubmissions} targetShops={targetShops} view6ZonesOnly={view6ZonesOnly} />
+                    <div style={{ height: isMobile ? '50vh' : '70vh', width: '100%', borderRadius: '8px', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', position: 'relative' }}>
+                        <MapContainer center={[17.3850, 78.4867]} zoom={11} style={{ height: '100%', width: '100%' }}>
+                          <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution='&copy; OSM' referrerPolicy="origin" />
 
-                        {filteredWardsData && (
-                          <GeoJSONLayer
-                            data={filteredWardsData}
-                            styleOptions={(feature) => {
-                              let props = feature.properties || {};
-                              let desc = props.Description || "";
-                              const match = desc.match(/<td[^>]*>\s*Zone_Name\s*<\/td>\s*<td[^>]*>\s*([^<]+)\s*<\/td>/i);
-                              let zone = normalizeZone(props.Zone_Name || (match ? match[1].trim() : "N/A"));
+                          <MapZoomHandler filters={filters} filteredSubmissions={filteredSubmissions} targetShops={targetShops} view6ZonesOnly={view6ZonesOnly} />
 
-                              const colors = {
-                                'Shamshabad': '#ec4899',
-                                'Rajendranagar': '#3b82f6',
-                                'Golconda': '#f59e0b',
-                                'Khairatabad': '#10b981',
-                                'Secunderabad': '#8b5cf6',
-                                'Charminar': '#ef4444'
-                              };
-                              const color = colors[zone] || '#64748b';
+                                                    {filteredWardsData && (
+                            <GeoJSONLayer
+                              data={filteredWardsData}
+                              styleOptions={(feature) => {
+                                let props = feature.properties || {};
+                                let desc = props.Description || "";
 
-                              return {
-                                color: color,
-                                weight: 1.5,
-                                fillColor: color,
-                                fillOpacity: 0.2
-                              };
-                            }}
-                          />
-                        )}
+                                // Extract Zone and Ward
+                                const zoneMatch = desc.match(/<td[^>]*>\s*Zone_Name\s*<\/td>\s*<td[^>]*>\s*([^<]+)\s*<\/td>/i);
+                                let featureZone = normalizeZone(props.Zone_Name || (zoneMatch ? zoneMatch[1].trim() : "N/A"));
 
-                        {filteredSubmissions.map((sub, index) => {
-                          const lat = Number(sub.latitude); const lon = Number(sub.longitude);
-                          if (isNaN(lat) || isNaN(lon) || lat === 0 || lon === 0) return null;
-                          const pinColor = getRiskColor(sub.risk_level);
-                          return (
-                            <Marker key={sub.kobo_id || `marker-${index}`} position={[lat, lon]} icon={createCustomPin(pinColor)}>
-                              <Popup>
-                                <div style={{ fontFamily: 'Arial, sans-serif', fontSize: '11px', lineHeight: '1.5', minWidth: '200px' }}>
-                                  <div style={{ fontWeight: 'bold', fontSize: '13px', color: '#0f172a', marginBottom: '4px' }}>{sub.shop_name}</div>
-                                  <div style={{ marginBottom: '8px', color: '#333' }}><strong>Status:</strong> <span style={{ color: '#10b981', fontWeight: 'bold' }}>✅ Completed</span></div>
-                                  <div style={{ borderTop: '1px solid #e2e8f0', margin: '8px 0' }}></div>
-                                  <div><strong>Stall ID:</strong> {sub.kobo_id || 'N/A'}</div>
-                                  <div><strong>Date:</strong> {sub.date_of_assessment || 'N/A'}</div>
-                                  <div><strong>Owner:</strong> {sub.owner_name || sub.raw_data?.x12 || 'N/A'}</div>
-                                  <div><strong>Zone:</strong> {sub.calculatedZone}</div>
-                                  <div><strong>Ward:</strong> {sub.calculatedWard}</div>
-                                  <div><strong>Circle:</strong> {sub.calculatedCircle}</div>
-                                  <div><strong>Zonal Officer:</strong> {sub.zonal_officer_name || 'N/A'}</div>
-                                  <div><strong>Submitted By:</strong> {sub.submitted_by || 'N/A'}</div>
-                                  <div><strong>Risk Level:</strong> <span style={{ color: pinColor, fontWeight: 'bold' }}>{sub.risk_level}</span></div>
-                                </div>
-                              </Popup>
-                            </Marker>
-                          );
-                        })}
-                      </MapContainer>
-                  </div>
+                                const wardMatch = desc.match(/<td[^>]*>\s*Ward_Name\s*<\/td>\s*<td[^>]*>\s*([^<]+)\s*<\/td>/i);
+                                let featureWard = props.Ward_Name || props.Name || (wardMatch ? wardMatch[1].trim() : "Unknown Ward");
+
+                                const colors = {
+                                  'Shamshabad': '#ec4899',
+                                  'Rajendranagar': '#3b82f6',
+                                  'Golconda': '#f59e0b',
+                                  'Khairatabad': '#10b981',
+                                  'Secunderabad': '#8b5cf6',
+                                  'Charminar': '#ef4444'
+                                };
+
+                                // LOGIC 1: If a specific Ward is selected
+                                if (filters.ward) {
+                                  const isSelectedWard = featureWard.toLowerCase().includes(filters.ward.toLowerCase());
+                                  const baseColor = colors[featureZone] || '#64748b';
+                                  return {
+                                    color: isSelectedWard ? baseColor : '#cbd5e1',
+                                    weight: isSelectedWard ? 2 : 1,
+                                    fillColor: isSelectedWard ? baseColor : '#cbd5e1',
+                                    fillOpacity: isSelectedWard ? 0.3 : 0.05, // Faint for other wards
+                                  };
+                                }
+
+                                // LOGIC 2: If a specific Zone is selected
+                                if (filters.zone) {
+                                  const isSelectedZone = featureZone.toLowerCase() === filters.zone.toLowerCase();
+                                  const baseColor = colors[featureZone] || '#64748b';
+                                  return {
+                                    color: isSelectedZone ? baseColor : '#cbd5e1',
+                                    weight: isSelectedZone ? 2 : 1,
+                                    fillColor: isSelectedZone ? baseColor : '#cbd5e1',
+                                    fillOpacity: isSelectedZone ? 0.2 : 0.03, // Faint for other zones
+                                  };
+                                }
+
+                                // LOGIC 3: No filters applied (Default View)
+                                const color = colors[featureZone] || '#64748b';
+                                return {
+                                  color: color,
+                                  weight: 1.5,
+                                  fillColor: color,
+                                  fillOpacity: 0.2
+                                };
+                              }}
+                            />
+                          )}
+
+                          {filteredSubmissions.map((sub, index) => {
+                            const lat = Number(sub.latitude); const lon = Number(sub.longitude);
+                            if (isNaN(lat) || isNaN(lon) || lat === 0 || lon === 0) return null;
+                            const pinColor = getRiskColor(sub.risk_level);
+                            return (
+                              <Marker key={sub.kobo_id || `marker-${index}`} position={[lat, lon]} icon={createCustomPin(pinColor)}>
+                                <Popup>
+                                  <div style={{ fontFamily: 'Arial, sans-serif', fontSize: '11px', lineHeight: '1.5', minWidth: '200px' }}>
+                                    <div style={{ fontWeight: 'bold', fontSize: '13px', color: '#0f172a', marginBottom: '4px' }}>{sub.shop_name}</div>
+                                    <div style={{ marginBottom: '8px', color: '#333' }}><strong>Status:</strong> <span style={{ color: '#10b981', fontWeight: 'bold' }}>✅ Completed</span></div>
+                                    <div style={{ borderTop: '1px solid #e2e8f0', margin: '8px 0' }}></div>
+                                    <div><strong>Stall ID:</strong> {sub.kobo_id || 'N/A'}</div>
+                                    <div><strong>Date:</strong> {sub.date_of_assessment || 'N/A'}</div>
+                                    <div><strong>Owner:</strong> {sub.owner_name || sub.raw_data?.x12 || 'N/A'}</div>
+                                    <div><strong>Zone:</strong> {sub.calculatedZone}</div>
+                                    <div><strong>Ward:</strong> {sub.calculatedWard}</div>
+                                    <div><strong>Circle:</strong> {sub.calculatedCircle}</div>
+                                    <div><strong>Zonal Officer:</strong> {sub.zonal_officer_name || 'N/A'}</div>
+                                    <div><strong>Submitted By:</strong> {sub.submitted_by || 'N/A'}</div>
+                                    <div><strong>Risk Level:</strong> <span style={{ color: pinColor, fontWeight: 'bold' }}>{sub.risk_level}</span></div>
+                                  </div>
+                                </Popup>
+                              </Marker>
+                            );
+                          })}
+                        </MapContainer>
+                    </div>
+                  </>
                 )}
               </div>
 
@@ -1105,46 +1226,36 @@ function App() {
                       </div>
                     </div>
 
-                    {/* Panel 2: Proximity to Health Facilities */}
+                                                           {/* Panel 2: High-Risk Interventions In Zones */}
                     <div style={{ backgroundColor: 'white', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', padding: '15px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '5px' }}>
-                        <div style={{ backgroundColor: '#f0fdf4', padding: '6px', borderRadius: '6px', color: theme.success, flexShrink: 0 }}><IconMap /></div>
-                        <h3 style={{ margin: 0, fontSize: '13px', color: theme.navy }}>Proximity to Health Facilities</h3>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '15px' }}>
+                        <div style={{ backgroundColor: '#fef2f2', padding: '6px', borderRadius: '6px', color: theme.danger, flexShrink: 0 }}><IconTarget /></div>
+                        <h3 style={{ margin: 0, fontSize: '13px', color: theme.navy }}>High-Risk Interventions In Zones</h3>
                       </div>
-                      <p style={{ fontSize: '10px', color: theme.textMuted, marginBottom: '10px' }}>Distance to Nearest UPHC (Illustrative)</p>
 
-                      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-around', height: '120px', paddingBottom: '5px', borderBottom: `1px solid ${theme.border}`, marginBottom: '5px', position: 'relative' }}>
-                         <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', opacity: 0.1 }}>
-                            <div style={{ borderBottom: '1px solid black', width: '100%' }}></div>
-                            <div style={{ borderBottom: '1px solid black', width: '100%' }}></div>
-                            <div style={{ borderBottom: '1px solid black', width: '100%' }}></div>
-                         </div>
+                      {/* Scrollable Grid for 6 Zones */}
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', flex: 1, alignContent: 'start', maxHeight: '180px', overflowY: 'auto', paddingRight: '5px' }}>
+                        {SIX_ZONES.map((zone) => {
+                          // Calculate High + Very High risk counts specifically for this zone
+                          const zoneHighRiskCount = processedSubmissions.filter(sub =>
+                            sub.calculatedZone === zone.name &&
+                            (sub.risk_level === 'High' || sub.risk_level === 'Very High')
+                          ).length;
 
-                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', justifyContent: 'flex-end', zIndex: 1 }}>
-                            <span style={{ fontSize: '9px', fontWeight: 'bold', marginBottom: '2px' }}>{Math.floor(completedCount * 0.4)}</span>
-                            <div style={{ width: '25px', backgroundColor: theme.danger, height: '80%', borderRadius: '2px 2px 0 0' }}></div>
-                         </div>
-                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', justifyContent: 'flex-end', zIndex: 1 }}>
-                            <span style={{ fontSize: '9px', fontWeight: 'bold', marginBottom: '2px' }}>{Math.floor(completedCount * 0.3)}</span>
-                            <div style={{ width: '25px', backgroundColor: theme.warning, height: '60%', borderRadius: '2px 2px 0 0' }}></div>
-                         </div>
-                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', justifyContent: 'flex-end', zIndex: 1 }}>
-                            <span style={{ fontSize: '9px', fontWeight: 'bold', marginBottom: '2px' }}>{Math.floor(completedCount * 0.2)}</span>
-                            <div style={{ width: '25px', backgroundColor: theme.success, height: '45%', borderRadius: '2px 2px 0 0' }}></div>
-                         </div>
-                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', justifyContent: 'flex-end', zIndex: 1 }}>
-                            <span style={{ fontSize: '9px', fontWeight: 'bold', marginBottom: '2px' }}>{Math.floor(completedCount * 0.1)}</span>
-                            <div style={{ width: '25px', backgroundColor: theme.blue, height: '25%', borderRadius: '2px 2px 0 0' }}></div>
-                         </div>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-around', fontSize: '9px', color: theme.textMuted, fontWeight: 'bold' }}>
-                         <span>&lt; 1 km</span>
-                         <span>1 – 2 km</span>
-                         <span>2 – 5 km</span>
-                         <span>&gt; 5 km</span>
+                          return (
+                            <div key={zone.name} style={{ backgroundColor: '#f8fafc', padding: '10px', borderRadius: '8px', border: `1px solid ${theme.border}`, borderLeft: `4px solid ${theme.danger}`, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+                              <span style={{ fontSize: '10px', color: theme.textMuted, fontWeight: 'bold', marginBottom: '4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={zone.name}>
+                                {zone.name}
+                              </span>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                <span style={{ fontSize: '18px', fontWeight: 'bold', color: theme.danger }}>{zoneHighRiskCount}</span>
+                                <span style={{ fontSize: '9px', color: theme.danger, fontWeight: 'bold', backgroundColor: '#fee2e2', padding: '2px 4px', borderRadius: '4px' }}>High Risk</span>
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
-
 
                     {/* Panel 3: Data Integration & Quality */}
                     <div style={{ backgroundColor: 'white', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', padding: '15px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>

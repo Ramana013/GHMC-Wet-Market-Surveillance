@@ -5,8 +5,11 @@ function Analytics({ data }) {
   const zoneStats = useMemo(() => {
     const stats = {};
     data.forEach(sub => {
-      const zone = sub.calculatedZone || "Unknown Zone";
-      stats[zone] = (stats[zone] || 0) + 1;
+      // Keep all zones, but fallback safely if empty
+      const zone = sub.calculatedZone || sub.raw_data?.x6 || "Unassigned";
+      if (zone && zone.trim() !== "") {
+        stats[zone] = (stats[zone] || 0) + 1;
+      }
     });
     return Object.entries(stats).sort((a, b) => b[1] - a[1]);
   }, [data]);
@@ -15,25 +18,45 @@ function Analytics({ data }) {
   const officerStats = useMemo(() => {
     const stats = {};
     data.forEach(sub => {
-      const officer = sub.zonal_officer_name || "Unknown Officer";
-      stats[officer] = (stats[officer] || 0) + 1;
+      // Only add if the officer name exists and is not empty
+      const officer = sub.zonal_officer_name;
+      if (officer && officer.trim() !== "" && officer !== "Unknown Officer") {
+        stats[officer] = (stats[officer] || 0) + 1;
+      }
     });
     return Object.entries(stats).sort((a, b) => b[1] - a[1]);
   }, [data]);
 
-  // 3. Calculate Daily Stats per Officer
+  // 3. Calculate Enumerator Stats (Total)
+  const enumeratorStats = useMemo(() => {
+    const stats = {};
+    data.forEach(sub => {
+      // Only add if the enumerator name exists and is not empty
+      const enumerator = sub.submitted_by;
+      if (enumerator && enumerator.trim() !== "" && enumerator !== "Unknown Enumerator") {
+        stats[enumerator] = (stats[enumerator] || 0) + 1;
+      }
+    });
+    return Object.entries(stats).sort((a, b) => b[1] - a[1]);
+  }, [data]);
+
+  // 4. Calculate Daily Stats per Officer
   const dailyOfficerStats = useMemo(() => {
     const stats = {};
     data.forEach(sub => {
-      const officer = sub.zonal_officer_name || "Unknown Officer";
-      const rawDate = sub.date_of_assessment || "Unknown Date";
-      const date = rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
+      const officer = sub.zonal_officer_name;
+      const rawDate = sub.date_of_assessment;
 
-      const key = `${officer}|${date}`;
-      if (!stats[key]) {
-        stats[key] = { officer, date, count: 0 };
+      // Only add if both officer and date exist and are valid
+      if (officer && officer.trim() !== "" && officer !== "Unknown Officer" && rawDate) {
+        const date = rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
+
+        const key = `${officer}|${date}`;
+        if (!stats[key]) {
+          stats[key] = { officer, date, count: 0 };
+        }
+        stats[key].count += 1;
       }
-      stats[key].count += 1;
     });
 
     return Object.values(stats).sort((a, b) => {
@@ -42,19 +65,23 @@ function Analytics({ data }) {
     });
   }, [data]);
 
-  // 4. Calculate Daily Stats per Enumerator (Person)
+  // 5. Calculate Daily Stats per Enumerator (Person)
   const dailyPersonStats = useMemo(() => {
     const stats = {};
     data.forEach(sub => {
-      const person = sub.submitted_by || "Unknown Enumerator";
-      const rawDate = sub.date_of_assessment || "Unknown Date";
-      const date = rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
+      const person = sub.submitted_by;
+      const rawDate = sub.date_of_assessment;
 
-      const key = `${person}|${date}`;
-      if (!stats[key]) {
-        stats[key] = { person, date, count: 0 };
+      // Only add if both enumerator and date exist and are valid
+      if (person && person.trim() !== "" && person !== "Unknown Enumerator" && rawDate) {
+        const date = rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
+
+        const key = `${person}|${date}`;
+        if (!stats[key]) {
+          stats[key] = { person, date, count: 0 };
+        }
+        stats[key].count += 1;
       }
-      stats[key].count += 1;
     });
 
     return Object.values(stats).sort((a, b) => {
@@ -63,8 +90,55 @@ function Analytics({ data }) {
     });
   }, [data]);
 
+  // --- WORKING DAYS CALCULATION LOGIC ---
+  const workingDaysStats = useMemo(() => {
+    // 1. Calculate total expected working days (Static)
+    let expectedWorkingDays = 0;
+    let currentDate = new Date(2026, 10, 25); // Nov 25, 2026
+    const endDate = new Date(2026, 11, 31); // Dec 31, 2026
+
+    // Define Festival Holidays
+    const holidayDates = [
+      '2026-12-25', // Christmas
+    ];
+
+    while (currentDate <= endDate) {
+      const dayOfWeek = currentDate.getDay(); // 5 = Friday, 6 = Saturday
+      const dateString = currentDate.toISOString().split('T')[0];
+
+      const isWeekend = dayOfWeek === 5 || dayOfWeek === 6;
+      const isFestival = holidayDates.includes(dateString);
+
+      if (!isWeekend && !isFestival) {
+        expectedWorkingDays++;
+      }
+      currentDate.setDate(currentDate.getDate() + 1);
+    }
+
+    // 2. Calculate Days Worked (Dynamic from Data)
+    const uniqueWorkedDates = new Set();
+    data.forEach(sub => {
+      const rawDate = sub.date_of_assessment;
+      if (rawDate) {
+        const dateStr = rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
+        const d = new Date(dateStr);
+        const dayOfWeek = d.getDay();
+        // Only count as "worked" if it's not a Friday or Saturday
+        if (dayOfWeek !== 5 && dayOfWeek !== 6) {
+          uniqueWorkedDates.add(dateStr);
+        }
+      }
+    });
+
+    return {
+      expected: expectedWorkingDays,
+      worked: uniqueWorkedDates.size
+    };
+  }, [data]);
+
   const maxZoneCount = Math.max(...zoneStats.map(s => s[1]), 1);
   const maxOfficerCount = Math.max(...officerStats.map(s => s[1]), 1);
+  const maxEnumeratorCount = Math.max(...enumeratorStats.map(s => s[1]), 1);
 
   // Reusable styles for the cards
   const cardStyle = {
@@ -74,8 +148,6 @@ function Analytics({ data }) {
     boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
     display: 'flex',
     flexDirection: 'column',
-    height: '100%',
-    overflow: 'hidden'
   };
 
   const tableContainerStyle = {
@@ -105,12 +177,31 @@ function Analytics({ data }) {
     <div style={{ paddingBottom: '20px' }}>
       <h2 style={{ marginTop: 0, color: '#2c3e50', marginBottom: '20px' }}>Dashboard Analytics</h2>
 
+      {/* WORKING DAYS SECTION */}
+      <div style={{ display: 'flex', gap: '20px', marginBottom: '20px' }}>
+        <div style={{ flex: 1, backgroundColor: 'white', borderRadius: '8px', padding: '15px 20px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', borderLeft: '4px solid #3b82f6', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <p style={{ margin: 0, fontSize: '13px', color: '#64748b', fontWeight: 'bold' }}>Expected Working Days</p>
+            <p style={{ margin: '5px 0 0 0', fontSize: '12px', color: '#94a3b8' }}>Nov 25, 2026 - Dec 31, 2026</p>
+          </div>
+          <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#3b82f6' }}>{workingDaysStats.expected}</div>
+        </div>
+
+        <div style={{ flex: 1, backgroundColor: 'white', borderRadius: '8px', padding: '15px 20px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', borderLeft: '4px solid #10b981', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <p style={{ margin: 0, fontSize: '13px', color: '#64748b', fontWeight: 'bold' }}>Days Worked</p>
+            <p style={{ margin: '5px 0 0 0', fontSize: '12px', color: '#94a3b8' }}>Based on submitted surveys</p>
+          </div>
+          <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#10b981' }}>{workingDaysStats.worked}</div>
+        </div>
+      </div>
+
       {/* GRID LAYOUT FOR CHARTS */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '20px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '20px', alignContent: 'start' }}>
 
         {/* ZONE WISE BAR CHART */}
         <div style={cardStyle}>
-          <h3 style={{ borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', margin: 0, color: '#1e293b' }}>Zone-wise Completion</h3>
+          <h3 style={{ borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', margin: 0, color: '#1e293b' }}>Zone-wise Completed Sites</h3>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '15px', overflowY: 'auto' }}>
             {zoneStats.map(([zone, count]) => (
               <div key={zone} style={{ display: 'flex', alignItems: 'center', fontSize: '13px' }}>
@@ -126,8 +217,8 @@ function Analytics({ data }) {
 
         {/* OFFICER WISE BAR CHART */}
         <div style={cardStyle}>
-          <h3 style={{ borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', margin: 0, color: '#1e293b' }}>Officer-wise Total Completion</h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '15px', overflowY: 'auto' }}>
+          <h3 style={{ borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', margin: 0, color: '#1e293b' }}>Zonal Officer-Wise Completed Sites</h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '15px', overflowY: 'auto', maxHeight: '260px', paddingRight: '5px' }}>
             {officerStats.map(([officer, count]) => (
               <div key={officer} style={{ display: 'flex', alignItems: 'center', fontSize: '13px' }}>
                 <div style={{ width: '120px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 'bold' }} title={officer}>{officer}</div>
@@ -140,9 +231,25 @@ function Analytics({ data }) {
           </div>
         </div>
 
+        {/* ENUMERATOR WISE BAR CHART */}
+        <div style={cardStyle}>
+          <h3 style={{ borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', margin: 0, color: '#1e293b' }}>Enumerator-Wise Completed Sites</h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '15px', overflowY: 'auto', maxHeight: '260px', paddingRight: '5px' }}>
+            {enumeratorStats.map(([enumerator, count]) => (
+              <div key={enumerator} style={{ display: 'flex', alignItems: 'center', fontSize: '13px' }}>
+                <div style={{ width: '120px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 'bold' }} title={enumerator}>{enumerator}</div>
+                <div style={{ flex: 1, backgroundColor: '#e2e8f0', height: '20px', borderRadius: '4px', overflow: 'hidden', margin: '0 10px' }}>
+                  <div style={{ width: `${(count / maxEnumeratorCount) * 100}%`, backgroundColor: '#9b59b6', height: '100%' }}></div>
+                </div>
+                <div style={{ width: '40px', textAlign: 'right', fontWeight: 'bold' }}>{count}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
         {/* DAILY PERFORMANCE BY OFFICER TABLE */}
         <div style={cardStyle}>
-          <h3 style={{ borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', margin: 0, color: '#1e293b' }}>Daily Surveys per Officer</h3>
+          <h3 style={{ borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', margin: 0, color: '#1e293b' }}>Sites Completed Daily - Zonal Officer</h3>
           <div style={tableContainerStyle}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left' }}>
               <thead style={{ position: 'sticky', top: 0, backgroundColor: '#f8f9fa', zIndex: 1 }}>
@@ -169,7 +276,7 @@ function Analytics({ data }) {
 
         {/* DAILY PERFORMANCE BY ENUMERATOR (PERSON) TABLE */}
         <div style={cardStyle}>
-          <h3 style={{ borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', margin: 0, color: '#1e293b' }}>Daily Surveys per Enumerator</h3>
+          <h3 style={{ borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', margin: 0, color: '#1e293b' }}>Sites Completed Daily - Enumerator</h3>
           <div style={tableContainerStyle}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left' }}>
               <thead style={{ position: 'sticky', top: 0, backgroundColor: '#f8f9fa', zIndex: 1 }}>

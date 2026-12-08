@@ -434,6 +434,16 @@ def sync_redcap_data(request):
     # 1. Fetch all existing record IDs currently in Neon
     existing_ids = set(KoboSubmission.objects.values_list('kobo_id', flat=True))
 
+    # Create a set of IDs returned by REDCap
+    redcap_ids = set(str(rec.get('record_id')).strip() for rec in records if rec.get('record_id'))
+
+    # Find records that exist in our DB but were deleted in REDCap
+    deleted_ids = existing_ids - redcap_ids
+
+    # Delete orphaned records
+    if deleted_ids:
+        KoboSubmission.objects.filter(kobo_id__in=deleted_ids).delete()
+
     new_submissions = []
     updated_submissions = []
 
@@ -441,7 +451,7 @@ def sync_redcap_data(request):
     existing_objs = {obj.kobo_id: obj for obj in KoboSubmission.objects.all()}
 
     for rec in records:
-        record_id = rec.get('record_id')
+        record_id = str(rec.get('record_id')).strip()
         if not record_id: continue
 
         x1 = rec.get('x1', '')
@@ -498,6 +508,31 @@ def sync_redcap_data(request):
 
         stall_url = f"/media/stall_photos/{record_id}{x19_ext}" if x19_file else None
         license_url = f"/media/license_photos/{record_id}{x11a_ext}" if x11a_file else None
+
+        # --- NEW LOGIC: Always clear old local images during sync ---
+        import glob
+        # If the record existed previously in the database, check if the REDCap file changed
+        if record_id in existing_ids:
+            obj = existing_objs[record_id]
+
+            # Check Stall Photo changes
+            if obj.raw_data and obj.raw_data.get('x19') != x19_file:
+                # File name changed or was deleted in REDCap -> remove old file
+                for old_file in glob.glob(os.path.join(settings.BASE_DIR, 'media', 'stall_photos', f"{record_id}.*")):
+                    try:
+                        os.remove(old_file)
+                    except Exception:
+                        pass
+
+            # Check License Photo changes
+            if obj.raw_data and obj.raw_data.get('x11a') != x11a_file:
+                # File name changed or was deleted in REDCap -> remove old file
+                for old_file in glob.glob(os.path.join(settings.BASE_DIR, 'media', 'license_photos', f"{record_id}.*")):
+                    try:
+                        os.remove(old_file)
+                    except Exception:
+                        pass
+        # -------------------------------------------------------------
 
         raw_data = rec.copy()
         raw_data['_geolocation'] = [lat, lon]
@@ -895,6 +930,13 @@ def kobo_webhook(request):
 class KoboSubmissionListView(generics.ListAPIView):
     queryset = KoboSubmission.objects.all().order_by('-submission_time')
     serializer_class = KoboSubmissionSerializer
+
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        response['Cache-Control'] = 'no-cache, no-store, must-revalidate, max-age=0'
+        response['Pragma'] = 'no-cache'
+        response['Expires'] = '0'
+        return response
 
 
 class TargetShopListView(generics.ListAPIView):

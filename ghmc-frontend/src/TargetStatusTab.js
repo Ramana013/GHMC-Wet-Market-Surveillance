@@ -38,6 +38,7 @@ function TargetStatusTab() {
            <div style={{ padding: '30px', backgroundColor: '#f8fafc', borderRadius: '8px', border: `1px solid ${theme.border}` }}>
               <h3 style={{ margin: 0, color: theme.textMuted, fontSize: '14px', textTransform: 'uppercase', letterSpacing: '1px' }}>Total Targets</h3>
               <p style={{ margin: '15px 0 0 0', fontSize: '42px', fontWeight: 'bold', color: theme.navy }}>{stats.total}</p>
+              <p style={{ margin: '5px 0 0 0', fontSize: '12px', color: theme.textMuted, fontWeight: 'bold' }}>Google Verified</p>
            </div>
            <div style={{ padding: '30px', backgroundColor: '#f0fdf4', borderRadius: '8px', border: '1px solid #bbf7d0' }}>
               <h3 style={{ margin: 0, color: '#166534', fontSize: '14px', textTransform: 'uppercase', letterSpacing: '1px' }}>Completed</h3>
