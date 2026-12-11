@@ -425,35 +425,43 @@ def sync_redcap_data(request):
     }
 
     try:
-        response = requests.post(redcap_url, data=data, timeout=60)  # Increased timeout
+        # Increased timeout to 120 to allow the server to process without being killed
+        response = requests.post(redcap_url, data=data, timeout=120)
         response.raise_for_status()
         records = response.json()
     except Exception as e:
         return JsonResponse({"error": f"REDCap Error: {str(e)}"}, status=500)
 
-    # 1. Fetch all existing record IDs currently in Neon
+    # --- OPTIMIZATION 1: Memory-Efficient DB Fetching ---
+    # Instead of loading ALL objects, we just get the IDs.
     existing_ids = set(KoboSubmission.objects.values_list('kobo_id', flat=True))
-
-    # Create a set of IDs returned by REDCap
     redcap_ids = set(str(rec.get('record_id')).strip() for rec in records if rec.get('record_id'))
 
-    # Find records that exist in our DB but were deleted in REDCap
-    deleted_ids = existing_ids - redcap_ids
-
     # Delete orphaned records
+    deleted_ids = existing_ids - redcap_ids
     if deleted_ids:
         KoboSubmission.objects.filter(kobo_id__in=deleted_ids).delete()
 
     new_submissions = []
     updated_submissions = []
 
-    # We need a map to look up the existing object to update it
-    existing_objs = {obj.kobo_id: obj for obj in KoboSubmission.objects.all()}
+    # We only need to fetch objects that actually exist and are being updated
+    ids_to_update = [str(rec.get('record_id')).strip() for rec in records if
+                     str(rec.get('record_id')).strip() in existing_ids]
+
+    # Fetch only the objects that need updating, chunked to prevent memory spikes
+    existing_objs = {}
+    chunk_size = 200
+    for i in range(0, len(ids_to_update), chunk_size):
+        chunk = ids_to_update[i:i + chunk_size]
+        for obj in KoboSubmission.objects.filter(kobo_id__in=chunk):
+            existing_objs[obj.kobo_id] = obj
 
     for rec in records:
         record_id = str(rec.get('record_id')).strip()
         if not record_id: continue
 
+        # --- YOUR EXISTING PARSING LOGIC ---
         x1 = rec.get('x1', '')
         x2 = rec.get('x2', '')
         x3 = rec.get('x3', '')
@@ -509,36 +517,33 @@ def sync_redcap_data(request):
         stall_url = f"/media/stall_photos/{record_id}{x19_ext}" if x19_file else None
         license_url = f"/media/license_photos/{record_id}{x11a_ext}" if x11a_file else None
 
-        # --- NEW LOGIC: Always clear old local images during sync ---
-        import glob
-        # If the record existed previously in the database, check if the REDCap file changed
+        # --- YOUR EXISTING IMAGE CLEANUP LOGIC ---
         if record_id in existing_ids:
-            obj = existing_objs[record_id]
+            obj = existing_objs.get(record_id)
+            if obj and obj.raw_data:
+                # Check Stall Photo changes
+                if obj.raw_data.get('x19') != x19_file:
+                    for old_file in glob.glob(
+                            os.path.join(settings.BASE_DIR, 'media', 'stall_photos', f"{record_id}.*")):
+                        try:
+                            os.remove(old_file)
+                        except Exception:
+                            pass
 
-            # Check Stall Photo changes
-            if obj.raw_data and obj.raw_data.get('x19') != x19_file:
-                # File name changed or was deleted in REDCap -> remove old file
-                for old_file in glob.glob(os.path.join(settings.BASE_DIR, 'media', 'stall_photos', f"{record_id}.*")):
-                    try:
-                        os.remove(old_file)
-                    except Exception:
-                        pass
-
-            # Check License Photo changes
-            if obj.raw_data and obj.raw_data.get('x11a') != x11a_file:
-                # File name changed or was deleted in REDCap -> remove old file
-                for old_file in glob.glob(os.path.join(settings.BASE_DIR, 'media', 'license_photos', f"{record_id}.*")):
-                    try:
-                        os.remove(old_file)
-                    except Exception:
-                        pass
-        # -------------------------------------------------------------
+                # Check License Photo changes
+                if obj.raw_data.get('x11a') != x11a_file:
+                    for old_file in glob.glob(
+                            os.path.join(settings.BASE_DIR, 'media', 'license_photos', f"{record_id}.*")):
+                        try:
+                            os.remove(old_file)
+                        except Exception:
+                            pass
 
         raw_data = rec.copy()
         raw_data['_geolocation'] = [lat, lon]
 
-        # 2. Check if it's new or an update, and assign it to the correct list
-        if record_id in existing_ids:
+        # --- YOUR EXISTING UPDATE/CREATE LOGIC ---
+        if record_id in existing_ids and record_id in existing_objs:
             obj = existing_objs[record_id]
             obj.stall_id = str(x1)
             obj.zonal_officer = str(x3)
@@ -577,10 +582,10 @@ def sync_redcap_data(request):
             )
             new_submissions.append(obj)
 
-    # 3. Save everything in memory-efficient batches
+    # --- OPTIMIZATION 2: Save in smaller batches to prevent memory spikes ---
     with transaction.atomic():
         if new_submissions:
-            KoboSubmission.objects.bulk_create(new_submissions, batch_size=500)
+            KoboSubmission.objects.bulk_create(new_submissions, batch_size=200)
         if updated_submissions:
             KoboSubmission.objects.bulk_update(
                 updated_submissions,
@@ -590,7 +595,7 @@ def sync_redcap_data(request):
                     'risk_level', 'latitude', 'longitude', 'submission_time',
                     'stall_photo_url', 'license_photo_url', 'raw_data'
                 ],
-                batch_size=500
+                batch_size=200
             )
 
     # Keep your target shop status update
@@ -601,6 +606,7 @@ def sync_redcap_data(request):
         "created": len(new_submissions),
         "updated": len(updated_submissions)
     }, status=200)
+
 
 def download_redcap_images(request):
     redcap_url = getattr(settings, 'REDCAP_API_URL')

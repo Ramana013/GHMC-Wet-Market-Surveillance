@@ -28,27 +28,69 @@ import {
 const ZONE_MAPPING = {
   "Shamshabad": {
     circles: ["Adibatla", "Badangpet", "Jalpally", "Shamshabad"],
-    wards: ["Thorrur", "Turkayamjal", "Kongara Kalan", "Adibatla", "Nadargul", "Badangpet", "Prashanthi Hills", "Meerpet", "Jillelaguda", "Balapur", "Shaheen Nagar", "Pahadi Shareef", "Jalpally", "Shamshabad", "Tukkuguda", "Kothwalguda", "Mankhal"]
+    wards: ["Thorrur", "Turkayamjal", "Kongara Kalan", "Adibatla", "Nadargul", "Badangpet", "Prashanthi Hills", "Meerpet", "Jillelaguda", "Balapur", "Shaheen Nagar", "Pahadi Shareef", "Jalpally", "Shamshabad", "Tukkuguda", "Kothwalguda", "Mankhal"],
+    wardsByCircle: {
+      "Adibatla": ["Adibatla", "Nadargul", "Thorrur", "Turkayamjal"],
+      "Badangpet": ["Badangpet", "Prashanthi Hills", "Meerpet", "Jillelaguda", "Balapur", "Shaheen Nagar", "Pahadi Shareef"],
+      "Jalpally": ["Jalpally", "Tukkuguda", "Kothwalguda", "Mankhal"],
+      "Shamshabad": ["Shamshabad"]
+    }
   },
   "Secunderabad": {
     circles: ["Amberpet", "Kavadiguda", "Mettuguda", "Musheerabad", "Tarnaka"],
-    wards: ["Tilak Nagar", "Golnaka", "Patel Nagar", "Barkatpura", "Bagh Amberpet", "Amberpet", "Nallakunta", "Kachiguda", "Kavadiguda", "Bakaram", "Bansilalpet", "Padmarao Nagar", "Bholakpur", "Ramgopalpet", "Gandhi Nagar", "Addagutta", "Lalapet", "Mettuguda", "North Lalaguda", "Musheerabad", "Ramnagar", "Adikmet", "Bapuji Nagar", "Bagh Lingampally", "Boudha Nagar", "Chilkalguda", "Tarnaka", "Seethaphalmandi"]
+    wards: ["Tilak Nagar", "Golnaka", "Patel Nagar", "Barkatpura", "Bagh Amberpet", "Amberpet", "Nallakunta", "Kachiguda", "Kavadiguda", "Bakaram", "Bansilalpet", "Padmarao Nagar", "Bholakpur", "Ramgopalpet", "Gandhi Nagar", "Addagutta", "Lalapet", "Mettuguda", "North Lalaguda", "Musheerabad", "Ramnagar", "Adikmet", "Bapuji Nagar", "Bagh Lingampally", "Boudha Nagar", "Chilkalguda", "Tarnaka", "Seethaphalmandi"],
+    wardsByCircle: {
+      "Amberpet": ["Tilak Nagar", "Golnaka", "Patel Nagar", "Barkatpura", "Bagh Amberpet", "Amberpet", "Nallakunta", "Kachiguda"],
+      "Kavadiguda": ["Kavadiguda", "Bakaram", "Bansilalpet", "Padmarao Nagar", "Bholakpur", "Ramgopalpet", "Gandhi Nagar", "Addagutta"],
+      "Mettuguda": ["Lalapet", "Mettuguda", "North Lalaguda"],
+      "Musheerabad": ["Musheerabad", "Ramnagar", "Adikmet", "Bapuji Nagar", "Bagh Lingampally", "Boudha Nagar"],
+      "Tarnaka": ["Chilkalguda", "Tarnaka", "Seethaphalmandi"]
+    }
   },
   "Khairatabad": {
     circles: ["Ameerpet", "Borabanda", "Jubilee Hills", "Khairathabad", "Yousufguda"],
-    wards: ["Begumpet", "BK Guda", "SR Nagar", "Ameerpet", "Sanathnagar", "Krishna Nagar", "Borabanda", "Karmika Nagar", "Rahamath Nagar", "Rajeev Nagar", "Venkateshwara Colony", "Banjara Hills", "Film Nagar", "Jubilee Hills", "Gunfoundry", "Red Hills", "Somajiguda", "Khairatabad", "Himayathnagar", "Irrum Manzil", "AG Colony", "Vengal Rao Nagar", "Erragadda", "Srinagar Colony", "Yousufguda"]
+    wards: ["Begumpet", "BK Guda", "SR Nagar", "Ameerpet", "Sanathnagar", "Krishna Nagar", "Borabanda", "Karmika Nagar", "Rahamath Nagar", "Rajeev Nagar", "Venkateshwara Colony", "Banjara Hills", "Film Nagar", "Jubilee Hills", "Gunfoundry", "Red Hills", "Somajiguda", "Khairatabad", "Himayathnagar", "Irrum Manzil", "AG Colony", "Vengal Rao Nagar", "Erragadda", "Srinagar Colony", "Yousufguda"],
+    wardsByCircle: {
+      "Ameerpet": ["Begumpet", "BK Guda", "SR Nagar", "Ameerpet", "Sanathnagar", "Krishna Nagar"],
+      "Borabanda": ["Borabanda", "Karmika Nagar", "Rahamath Nagar", "Rajeev Nagar", "Venkateshwara Colony"],
+      "Jubilee Hills": ["Banjara Hills", "Film Nagar", "Jubilee Hills"],
+      "Khairathabad": ["Gunfoundry", "Red Hills", "Somajiguda", "Khairatabad", "Himayathnagar", "Irrum Manzil", "AG Colony"],
+      "Yousufguda": ["Vengal Rao Nagar", "Erragadda", "Srinagar Colony", "Yousufguda"]
+    }
   },
   "Rajendranagar": {
     circles: ["Attapur", "Bahadurpura", "Chandrayangutta", "Falaknuma", "Jangammet", "Rajendra Nagar"],
-    wards: ["Shastripuram", "Suleman Nagar", "Attapur", "Chandu Lal Baradari", "Ramnasthpura", "Teegal Kunta", "Kishanbagh", "Doodh Bowli", "Barkas", "Chandrayangutta", "Bandlaguda", "Noori Nagar", "Kanchanbagh", "Falaknuma", "Nawab Saheb Kunta", "Jahanuma", "Shah Ali Banda", "Riyasat Nagar", "Phoolbagh", "Lalitha Bagh", "Quadri Chaman", "Bandlaguda Jagir", "Rajendra Nagar", "Kismatpur"]
+    wards: ["Shastripuram", "Suleman Nagar", "Attapur", "Chandu Lal Baradari", "Ramnasthpura", "Teegal Kunta", "Kishanbagh", "Doodh Bowli", "Barkas", "Chandrayangutta", "Bandlaguda", "Noori Nagar", "Kanchanbagh", "Falaknuma", "Nawab Saheb Kunta", "Jahanuma", "Shah Ali Banda", "Riyasat Nagar", "Phoolbagh", "Lalitha Bagh", "Quadri Chaman", "Bandlaguda Jagir", "Rajendra Nagar", "Kismatpur"],
+    wardsByCircle: {
+      "Attapur": ["Shastripuram", "Suleman Nagar", "Attapur"],
+      "Bahadurpura": ["Chandu Lal Baradari", "Ramnasthpura", "Teegal Kunta", "Kishanbagh", "Doodh Bowli"],
+      "Chandrayangutta": ["Barkas", "Chandrayangutta", "Bandlaguda", "Noori Nagar", "Kanchanbagh"],
+      "Falaknuma": ["Falaknuma", "Nawab Saheb Kunta", "Jahanuma", "Shah Ali Banda", "Riyasat Nagar", "Phoolbagh", "Lalitha Bagh", "Quadri Chaman"],
+      "Jangammet": ["Bandlaguda Jagir"],
+      "Rajendra Nagar": ["Rajendra Nagar", "Kismatpur"]
+    }
   },
   "Golconda": {
     circles: ["Golconda", "Goshamahal", "Karwan", "Masab Tank", "Mehdipatnam"],
-    wards: ["Nizam Colony", "OU Colony", "Ibrahimbagh", "Nanalnagar", "Shaikpet", "Tolichowki", "Golconda", "Goshamahal", "Manghalhat", "Exhibition Grounds", "Begum Bazar", "Dattatreya Nagar", "Jambagh", "Langar Houz", "Karwan", "Gudimalkapur", "Tappachabutra", "Ziaguda", "Vijayanagar Colony", "Shanti Nagar", "Ahmed Nagar", "Mallepally", "Mehdipatnam", "Asif Nagar", "Syed Nagar", "Padmanabha Nagar"]
+    wards: ["Nizam Colony", "OU Colony", "Ibrahimbagh", "Nanalnagar", "Shaikpet", "Tolichowki", "Golconda", "Goshamahal", "Manghalhat", "Exhibition Grounds", "Begum Bazar", "Dattatreya Nagar", "Jambagh", "Langar Houz", "Karwan", "Gudimalkapur", "Tappachabutra", "Ziaguda", "Vijayanagar Colony", "Shanti Nagar", "Ahmed Nagar", "Mallepally", "Mehdipatnam", "Asif Nagar", "Syed Nagar", "Padmanabha Nagar"],
+    wardsByCircle: {
+      "Golconda": ["Nizam Colony", "OU Colony", "Ibrahimbagh", "Nanalnagar", "Shaikpet", "Tolichowki", "Golconda"],
+      "Goshamahal": ["Goshamahal", "Manghalhat", "Exhibition Grounds", "Begum Bazar", "Dattatreya Nagar", "Jambagh"],
+      "Karwan": ["Langar Houz", "Karwan", "Gudimalkapur", "Tappachabutra", "Ziaguda"],
+      "Masab Tank": ["Vijayanagar Colony", "Shanti Nagar", "Ahmed Nagar", "Mallepally"],
+      "Mehdipatnam": ["Mehdipatnam", "Asif Nagar", "Syed Nagar", "Padmanabha Nagar"]
+    }
   },
   "Charminar": {
     circles: ["Charminar", "Malakpet", "Moosarambagh", "Santosh Nagar", "Yakutpura"],
-    wards: ["Ghansi Bazar", "Purani Haveli", "Pathergatti", "Purana Pul", "Hari Bowli", "Qazipura", "Akberbagh", "Saidabad", "Asmangadh", "Chawani", "Azampura", "Moosarambagh", "Old Malakpet", "MCH Colony", "Kala Dera", "Saraswati Nagar", "Bhanu Nagar", "Santosh Nagar", "IS Sadan", "Dabeerpura", "Madannapet", "Rein Bazar", "Talab Chanchalam", "Yakutpura", "Gowlipura"]
+    wards: ["Ghansi Bazar", "Purani Haveli", "Pathergatti", "Purana Pul", "Hari Bowli", "Qazipura", "Akberbagh", "Saidabad", "Asmangadh", "Chawani", "Azampura", "Moosarambagh", "Old Malakpet", "MCH Colony", "Kala Dera", "Saraswati Nagar", "Bhanu Nagar", "Santosh Nagar", "IS Sadan", "Dabeerpura", "Madannapet", "Rein Bazar", "Talab Chanchalam", "Yakutpura", "Gowlipura"],
+    wardsByCircle: {
+      "Charminar": ["Ghansi Bazar", "Purani Haveli", "Pathergatti", "Purana Pul", "Hari Bowli", "Qazipura"],
+      "Malakpet": ["Akberbagh", "Saidabad", "Asmangadh", "Chawani", "Azampura"],
+      "Moosarambagh": ["Moosarambagh", "Old Malakpet", "MCH Colony", "Kala Dera", "Saraswati Nagar", "Bhanu Nagar"],
+      "Santosh Nagar": ["Santosh Nagar", "IS Sadan"],
+      "Yakutpura": ["Dabeerpura", "Madannapet", "Rein Bazar", "Talab Chanchalam", "Yakutpura", "Gowlipura"]
+    }
   }
 };
 
@@ -233,12 +275,15 @@ function App() {
     return [...new Set(Object.values(ZONE_MAPPING).flatMap(z => z.circles))].sort();
   }, [filters.zone]);
 
-  const availableWards = useMemo(() => {
+      const availableWards = useMemo(() => {
+    if (filters.zone && filters.circle && ZONE_MAPPING[filters.zone] && ZONE_MAPPING[filters.zone].wardsByCircle && ZONE_MAPPING[filters.zone].wardsByCircle[filters.circle]) {
+      return ZONE_MAPPING[filters.zone].wardsByCircle[filters.circle];
+    }
     if (filters.zone && ZONE_MAPPING[filters.zone]) {
       return ZONE_MAPPING[filters.zone].wards;
     }
     return [...new Set(Object.values(ZONE_MAPPING).flatMap(z => z.wards))].sort();
-  }, [filters.zone]);
+  }, [filters.zone, filters.circle]);
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth <= 768);
@@ -793,7 +838,7 @@ function App() {
       {/* MAIN CONTENT AREA */}
       <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', flex: 1, minHeight: 0 }}>
 
-        {/* MOBILE FILTER TOGGLE */}
+                {/* MOBILE FILTER TOGGLE */}
         {isMobile && (activeTab === 'map' || activeTab === 'recent-surveys') && (
           <div style={{ padding: '10px 15px', backgroundColor: 'white', borderBottom: `1px solid ${theme.border}` }}>
             <button onClick={() => setMobileFiltersOpen(!mobileFiltersOpen)} style={{ width: '100%', padding: '8px', backgroundColor: theme.blue, color: 'white', border: 'none', borderRadius: '4px', fontWeight: 'bold', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
@@ -811,15 +856,9 @@ function App() {
                 <button onClick={() => setFilters({ date: '', shopName: '', zone: '', ward: '', circle: '', officer: '', submittedBy: '', risk: '', otherEnumeratorText: '' })} style={{ background: 'none', border: 'none', color: theme.blue, fontSize: '11px', cursor: 'pointer', fontWeight: 'bold' }}>Reset All</button>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: isMobile ? 'row' : 'column', flexWrap: isMobile ? 'wrap' : 'nowrap', gap: '10px' }}>
-                <div style={{ width: isMobile ? 'calc(50% - 5px)' : '100%' }}>
-                  <label style={{ fontSize: '10px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '2px' }}>Date</label>
-                  <input type="date" value={filters.date} onChange={e => setFilters({...filters, date: e.target.value})} style={{ width: '100%', padding: '6px', borderRadius: '4px', border: `1px solid ${theme.border}`, fontSize: '12px' }} />
-                </div>
-                <div style={{ width: isMobile ? 'calc(50% - 5px)' : '100%' }}>
-                  <label style={{ fontSize: '10px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '2px' }}>Shop Name</label>
-                  <input type="text" placeholder="Search..." value={filters.shopName} onChange={e => setFilters({...filters, shopName: e.target.value})} style={{ width: '100%', padding: '6px', borderRadius: '4px', border: `1px solid ${theme.border}`, fontSize: '12px' }} />
-                </div>
+                            <div style={{ display: 'flex', flexDirection: isMobile ? 'row' : 'column', flexWrap: isMobile ? 'wrap' : 'nowrap', gap: '10px' }}>
+
+                                {/* 1. Zone */}
                 <div style={{ width: isMobile ? 'calc(50% - 5px)' : '100%' }}>
                   <label style={{ fontSize: '10px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '2px' }}>Zone</label>
                   <select value={filters.zone} onChange={e => setFilters({...filters, zone: e.target.value, ward: '', circle: ''})} style={{ width: '100%', padding: '6px', borderRadius: '4px', border: `1px solid ${theme.border}`, fontSize: '12px' }}>
@@ -827,21 +866,38 @@ function App() {
                     {SIX_ZONES.map(z => <option key={z.name} value={z.name}>{z.name}</option>)}
                   </select>
                 </div>
+
+                {/* 2. Circle */}
                 <div style={{ width: isMobile ? 'calc(50% - 5px)' : '100%' }}>
-                  <label style={{ fontSize: '10px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '2px' }}>Ward / Circle</label>
-
-                  {/* Ward Dropdown */}
-                  <select value={filters.ward} onChange={e => setFilters({...filters, ward: e.target.value})} style={{ width: '100%', padding: '6px', borderRadius: '4px', border: `1px solid ${theme.border}`, fontSize: '12px', marginBottom: '4px' }}>
-                    <option value="">All Wards</option>
-                    {availableWards.map(w => <option key={w} value={w}>{w}</option>)}
-                  </select>
-
-                  {/* Circle Dropdown */}
-                  <select value={filters.circle} onChange={e => setFilters({...filters, circle: e.target.value})} style={{ width: '100%', padding: '6px', borderRadius: '4px', border: `1px solid ${theme.border}`, fontSize: '12px' }}>
+                  <label style={{ fontSize: '10px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '2px' }}>Circle</label>
+                  <select value={filters.circle} onChange={e => setFilters({...filters, circle: e.target.value, ward: ''})} style={{ width: '100%', padding: '6px', borderRadius: '4px', border: `1px solid ${theme.border}`, fontSize: '12px' }}>
                     <option value="">All Circles</option>
                     {availableCircles.map(c => <option key={c} value={c}>{c}</option>)}
                   </select>
                 </div>
+
+                {/* 3. Ward */}
+                <div style={{ width: isMobile ? 'calc(50% - 5px)' : '100%' }}>
+                  <label style={{ fontSize: '10px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '2px' }}>Ward</label>
+                  <select value={filters.ward} onChange={e => setFilters({...filters, ward: e.target.value})} style={{ width: '100%', padding: '6px', borderRadius: '4px', border: `1px solid ${theme.border}`, fontSize: '12px' }}>
+                    <option value="">All Wards</option>
+                    {availableWards.map(w => <option key={w} value={w}>{w}</option>)}
+                  </select>
+                </div>
+
+                {/* 4. Date */}
+                <div style={{ width: isMobile ? 'calc(50% - 5px)' : '100%' }}>
+                  <label style={{ fontSize: '10px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '2px' }}>Date</label>
+                  <input type="date" value={filters.date} onChange={e => setFilters({...filters, date: e.target.value})} style={{ width: '100%', padding: '6px', borderRadius: '4px', border: `1px solid ${theme.border}`, fontSize: '12px' }} />
+                </div>
+
+                {/* 5. Shop Name */}
+                <div style={{ width: isMobile ? 'calc(50% - 5px)' : '100%' }}>
+                  <label style={{ fontSize: '10px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '2px' }}>Shop Name</label>
+                  <input type="text" placeholder="Search..." value={filters.shopName} onChange={e => setFilters({...filters, shopName: e.target.value})} style={{ width: '100%', padding: '6px', borderRadius: '4px', border: `1px solid ${theme.border}`, fontSize: '12px' }} />
+                </div>
+
+                {/* 6. Officer / Enumerator */}
                 <div style={{ width: isMobile ? 'calc(50% - 5px)' : '100%' }}>
                   <label style={{ fontSize: '10px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '2px' }}>Officer / Enumerator</label>
                   <select value={filters.officer} onChange={e => setFilters({...filters, officer: e.target.value})} style={{ width: '100%', padding: '6px', borderRadius: '4px', border: `1px solid ${theme.border}`, fontSize: '12px', marginBottom: '4px' }}>
@@ -853,6 +909,8 @@ function App() {
                     {ENUMERATORS.map(e => <option key={e} value={e}>{e}</option>)}
                   </select>
                 </div>
+
+                {/* 7. Risk Level */}
                 <div style={{ width: isMobile ? 'calc(50% - 5px)' : '100%' }}>
                   <label style={{ fontSize: '10px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '2px' }}>Risk Level</label>
                   <select value={filters.risk} onChange={e => setFilters({...filters, risk: e.target.value})} style={{ width: '100%', padding: '6px', borderRadius: '4px', border: `1px solid ${theme.border}`, fontSize: '12px' }}>
@@ -860,6 +918,7 @@ function App() {
                     {RISK_LEVELS.map(r => <option key={r} value={r}>{r}</option>)}
                   </select>
                 </div>
+
               </div>
             </div>
           </div>
