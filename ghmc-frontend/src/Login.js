@@ -1,0 +1,203 @@
+import React, { useState } from 'react';
+import axios from 'axios';
+import logoPwa from './images/pwa-512x512.png';
+
+// These lists MUST exactly match the names in your REDCap / Kobo data
+const SUPERVISORS = ["Mohammed Nazeem", "K. Murali Mohan", "V. Kranthi Kumar", "Other"];
+const ENUMERATORS = [
+  "nagaraju1234", "sirishareindia", "mounika_shareindia", "mohdsiraj",
+  "haadi_uddin20", "manish_india", "kaajpash", "oyemahira00", "bhavani5566",
+  "rathalavathsanthosh", "priyashareindia", "esther_india", "sujithshareindia",
+  "azeemuddin", "ranjith123", "sampath06", "sai_ganesh", "bharath13", "Other"
+];
+
+function Login({ onLoginSuccess }) {
+  const [mode, setMode] = useState('login');       // 'login' | 'register'
+  const [username, setUsername] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+
+  // Registration States
+  const [role, setRole] = useState('SUPERVISOR'); // Default to supervisor
+  const [displayName, setDisplayName] = useState('');
+  const [otherName, setOtherName] = useState(''); // If they select "Other"
+
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+    const handleLogin = async (e) => {
+    e.preventDefault();
+    setLoading(true); setError(''); setMsg('');
+    try {
+      const res = await axios.post('/api/auth/login/', { username, password });
+
+      localStorage.setItem('authToken', res.data.token);
+      localStorage.setItem('userRole', res.data.role || 'ENUMERATOR');
+      localStorage.setItem('displayName', res.data.display_name || username);
+
+      onLoginSuccess();
+    } catch (err) {
+      // Log the full error so we can see exactly what Django sent back in the console
+      console.log("Login Error Response:", err.response?.data);
+
+      if (err.response?.status === 403 || err.response?.data?.error === 'Pending Approval') {
+        setError('Your account is pending approval. Please wait for a Manager to approve your registration.');
+      } else {
+        setError('Invalid username or password. Please try again.');
+      }
+    } finally { setLoading(false); }
+  };
+
+  const handleRegister = async (e) => {
+    e.preventDefault();
+    setLoading(true); setError(''); setMsg('');
+
+    // Determine the final display name based on role and dropdown
+    let finalDisplayName = username;
+    if (role === 'SUPERVISOR' || role === 'ENUMERATOR') {
+      finalDisplayName = displayName === 'Other' ? otherName : displayName;
+    }
+
+    if ((role === 'SUPERVISOR' || role === 'ENUMERATOR') && !finalDisplayName) {
+      setError('Please select or enter your name.');
+      setLoading(false);
+      return;
+    }
+
+    try {
+      await axios.post('/api/auth/register/', {
+        username,
+        email,
+        password,
+        role,
+        display_name: finalDisplayName,
+      });
+      setMsg('Registered! Wait for admin approval, then log in.');
+      setMode('login');
+      setPassword('');
+    } catch (err) {
+      setError(err.response?.data?.error || 'Registration failed.');
+    } finally { setLoading(false); }
+  };
+
+  return (
+    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#0f172a' }}>
+      <div style={{ backgroundColor: 'white', padding: '40px', borderRadius: '12px', width: '100%', maxWidth: '420px' }}>
+        <div style={{ textAlign: 'center', marginBottom: '20px' }}>
+          <img src={logoPwa} alt="logo" style={{ height: '60px' }} />
+          <h2 style={{ margin: '10px 0 0', color: '#0f172a' }}>
+            {mode === 'login' ? 'PROJECT SOHAM' : 'Create Account'}
+          </h2>
+          <p style={{ margin: 0, color: '#64748b', fontSize: '13px' }}>
+            {mode === 'login' ? 'Sign in to continue' : 'Register (manager will be approved by admin)'}
+          </p>
+        </div>
+
+        {error && <div style={{ background: '#fee2e2', color: '#ef4444', padding: '10px', borderRadius: '6px', marginBottom: '15px', fontSize: '13px' }}>{error}</div>}
+        {msg   && <div style={{ background: '#dcfce7', color: '#166534', padding: '10px', borderRadius: '6px', marginBottom: '15px', fontSize: '13px' }}>{msg}</div>}
+
+        <form onSubmit={mode === 'login' ? handleLogin : handleRegister} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <label>Username
+            <input value={username} onChange={e => setUsername(e.target.value)} required
+                   style={{ width: '100%', padding: '10px', marginTop: '4px', borderRadius: '6px', border: '1px solid #cbd5e1' }} />
+          </label>
+
+          {mode === 'register' && (
+            <>
+              <label>Email
+                <input type="email" value={email} onChange={e => setEmail(e.target.value)} required
+                       style={{ width: '100%', padding: '10px', marginTop: '4px', borderRadius: '6px', border: '1px solid #cbd5e1' }} />
+              </label>
+
+              <label>Role
+                <select value={role} onChange={e => { setRole(e.target.value); setDisplayName(''); setOtherName(''); }}
+                        style={{ width: '100%', padding: '10px', marginTop: '4px', borderRadius: '6px', border: '1px solid #cbd5e1' }}>
+                  <option value="SUPERVISOR">Supervisor</option>
+                  <option value="ENUMERATOR">Enumerator</option>
+                  <option value="MANAGER">Manager</option>
+                </select>
+              </label>
+
+              {/* Show name dropdown ONLY if Supervisor or Enumerator */}
+              {(role === 'SUPERVISOR' || role === 'ENUMERATOR') && (
+                <label>Select Your Name
+                  <select value={displayName} onChange={e => setDisplayName(e.target.value)} required
+                          style={{ width: '100%', padding: '10px', marginTop: '4px', borderRadius: '6px', border: '1px solid #cbd5e1' }}>
+                    <option value="">-- Select your name --</option>
+                    {role === 'SUPERVISOR'
+                      ? SUPERVISORS.map(s => <option key={s} value={s}>{s}</option>)
+                      : ENUMERATORS.map(en => <option key={en} value={en}>{en}</option>)
+                    }
+                  </select>
+                </label>
+              )}
+
+              {/* Show text input if they select "Other" */}
+              {displayName === 'Other' && (
+                <label>Type your exact name
+                  <input value={otherName} onChange={e => setOtherName(e.target.value)} required
+                         style={{ width: '100%', padding: '10px', marginTop: '4px', borderRadius: '6px', border: '1px solid #cbd5e1' }} />
+                </label>
+              )}
+            </>
+          )}
+
+                             <label>Password
+            <div style={{ position: 'relative', marginTop: '4px' }}>
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                required
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  padding: '10px 40px 10px 10px',
+                  borderRadius: '6px',
+                  border: '1px solid #cbd5e1',
+                  fontSize: '14px'
+                }}
+              />
+              <span
+                onClick={() => setShowPassword(!showPassword)}
+                style={{
+                  position: 'absolute',
+                  right: '10px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  cursor: 'pointer',
+                  color: '#64748b',
+                  fontSize: '16px',
+                  userSelect: 'none',
+                  display: 'flex',
+                  alignItems: 'center'
+                }}
+                title={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? '🙈' : '👁️'}
+              </span>
+            </div>
+          </label>
+
+          <button type="submit" disabled={loading}
+                  style={{ padding: '12px', background: loading ? '#94a3b8' : (mode === 'login' ? '#2563eb' : '#10b981'),
+                           color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: loading ? 'not-allowed' : 'pointer' }}>
+            {loading ? 'Please wait…' : (mode === 'login' ? 'Sign In' : 'Register')}
+          </button>
+        </form>
+
+        <div style={{ textAlign: 'center', marginTop: '15px', fontSize: '13px', color: '#64748b' }}>
+          {mode === 'login' ? (
+            <>No account? <span onClick={() => { setMode('register'); setError(''); setMsg(''); }} style={{ color: '#2563eb', cursor: 'pointer', fontWeight: 'bold' }}>Register</span></>
+          ) : (
+            <>Have an account? <span onClick={() => { setMode('login'); setError(''); setMsg(''); }} style={{ color: '#2563eb', cursor: 'pointer', fontWeight: 'bold' }}>Log in</span></>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default Login;

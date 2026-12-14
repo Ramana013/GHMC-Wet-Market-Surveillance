@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
 import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import booleanPointInPolygon from '@turf/boolean-point-in-polygon';
@@ -8,6 +8,9 @@ import './App.css';
 import GeoJSONLayer from './GeoJSONLayer';
 import AnalyticsTab from './AnalyticsTab';
 import TargetStatusTab from './TargetStatusTab';
+import Login from './Login'; //
+import ProfileModal from './ProfileModal';
+import ApprovalsTab from './ApprovalsTab';
 
 // --- IMPORT LOGO FROM SRC FOLDER ---
 import logoPwa from './images/pwa-512x512.png';
@@ -240,11 +243,32 @@ const formatDate = (dateObj) => {
 };
 
 function App() {
+  // Auth State
+   const [showProfileModal, setShowProfileModal] = useState(false);
+
+  const userRole = localStorage.getItem('userRole') || 'ENUMERATOR';
+  const isManager = userRole === 'MANAGER';
+  const [isAuthenticated, setIsAuthenticated] = useState(!!localStorage.getItem('authToken'));
+
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileMenuRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+  // Main Data State
   const [submissions, setSubmissions] = useState([]);
   const [targetShops, setTargetShops] = useState([]);
   const [loading, setLoading] = useState(true);
   const [wardsData, setWardsData] = useState(null);
 
+  // UI State
   const [activeTab, setActiveTab] = useState('map');
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 15;
@@ -275,7 +299,15 @@ function App() {
     return [...new Set(Object.values(ZONE_MAPPING).flatMap(z => z.circles))].sort();
   }, [filters.zone]);
 
-      const availableWards = useMemo(() => {
+  const dynamicEnumerators = useMemo(() => {
+    return [...new Set(submissions.map(sub => sub.submitted_by).filter(Boolean))].sort();
+  }, [submissions]);
+
+  const dynamicOfficers = useMemo(() => {
+    return [...new Set(submissions.map(sub => sub.zonal_officer_name).filter(Boolean))].sort();
+  }, [submissions]);
+
+  const availableWards = useMemo(() => {
     if (filters.zone && filters.circle && ZONE_MAPPING[filters.zone] && ZONE_MAPPING[filters.zone].wardsByCircle && ZONE_MAPPING[filters.zone].wardsByCircle[filters.circle]) {
       return ZONE_MAPPING[filters.zone].wardsByCircle[filters.circle];
     }
@@ -291,10 +323,19 @@ function App() {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-    const fetchDashboardData = () => {
-    Promise.all([axios.get(`/api/submissions/?t=${new Date().getTime()}`), axios.get('/api/target-shops/')])
+  const fetchDashboardData = () => {
+    // Get the token from localStorage (saved during login)
+    const token = localStorage.getItem('authToken');
+
+    Promise.all([
+      axios.get(`/api/submissions/?t=${new Date().getTime()}`, {
+        headers: { Authorization: `Token ${token}` } // Pass the token
+      }),
+      axios.get('/api/target-shops/', {
+        headers: { Authorization: `Token ${token}` }
+      })
+    ])
     .then(([subRes, targetRes]) => {
-      // Sort strictly numerically by kobo_id DESCENDING (Newest first)
       const sortedData = subRes.data.sort((a, b) => {
         const idA = Number(a.kobo_id);
         const idB = Number(b.kobo_id);
@@ -306,7 +347,11 @@ function App() {
     }).catch(error => console.error("Error fetching data:", error));
   };
 
-  useEffect(() => { fetchDashboardData(); }, []);
+  useEffect(() => {
+    if (isAuthenticated) {
+      fetchDashboardData();
+    }
+  }, [isAuthenticated]);
 
   useEffect(() => {
     fetch('/ghmc-wards.geojson').then(res => res.json()).then(data => { setWardsData(data); setLoading(false); }).catch(() => setLoading(false));
@@ -376,7 +421,7 @@ function App() {
     }
   };
 
-    const getAdminDetails = (lat, lon, raw_data, shop_name) => {
+  const getAdminDetails = (lat, lon, raw_data, shop_name) => {
     const isValid = (val) => val && typeof val === 'string' && val.trim() !== '' && val !== 'N/A';
     const validTargetZones = SIX_ZONES.map(z => z.name.toLowerCase());
 
@@ -400,8 +445,6 @@ function App() {
             if (isValid(ward) && isValid(zone) && validTargetZones.includes(zone.toLowerCase())) {
               return { ward, circle, zone };
             }
-            // If the point is found in a non-target zone (e.g. LB Nagar), we skip returning here
-            // and let the logic fall through to the nearest zone calculation below.
           }
         } catch (e) {}
       }
@@ -433,8 +476,6 @@ function App() {
     }
 
     // --- ABSOLUTE FALLBACK FOR NON-TARGET ZONES ---
-    // If we reach here, the point is either outside the 6 zones or missing data.
-    // We will calculate the nearest of the 6 zones and assign it there.
     if (lat && lon) {
         const numLat = Number(lat);
         const numLon = Number(lon);
@@ -495,6 +536,12 @@ function App() {
   const indexOfLastItem = currentPage * itemsPerPage;
   const currentTableData = filteredSubmissions.slice(indexOfLastItem - itemsPerPage, indexOfLastItem);
   const totalPages = Math.ceil(filteredSubmissions.length / itemsPerPage);
+
+  // --- AUTH GUARD ---
+  // If there is no token, show the Login page and stop rendering the dashboard
+  if (!isAuthenticated) {
+    return <Login onLoginSuccess={() => setIsAuthenticated(true)} />;
+  }
 
   if (loading) return <div style={{ padding: '20px', fontSize: '20px', display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>Loading Dashboard Data...</div>;
 
@@ -693,18 +740,114 @@ function App() {
            </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', alignItems: isMobile ? 'stretch' : 'flex-end', gap: isMobile ? '8px' : '20px' }}>
-           {/* Stacked Sync Button and Text */}
+        <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', alignItems: isMobile ? 'stretch' : 'center', gap: isMobile ? '10px' : '20px' }}>
+
+                      {/* Group for Sync & Profile Buttons */}
            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
-             <button onClick={handleSync} disabled={syncing} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '8px 16px', backgroundColor: syncing ? '#64748b' : theme.success, color: 'white', border: 'none', borderRadius: '6px', cursor: syncing ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '13px' }}>
-               <IconRefresh /> {syncing ? 'Syncing...' : 'Sync Live REDCap Data'}
-             </button>
-             <div style={{ display: 'flex', alignItems: 'center', fontSize: '11px', color: '#cbd5e1' }}>
-               <span style={{ width: '8px', height: '8px', backgroundColor: theme.success, borderRadius: '50%', marginRight: '5px' }}></span>
-               Last Sync: {lastSyncTime}
+
+             {/* Buttons Row: Sync + Profile */}
+             <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
+
+               {/* Sync Column (Button + Last Sync directly underneath) */}
+               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                 <button
+                   onClick={handleSync}
+                   disabled={syncing}
+                   style={{
+                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+                     padding: '8px 16px',
+                     backgroundColor: syncing ? '#64748b' : theme.success,
+                     color: 'white', border: 'none', borderRadius: '6px',
+                     cursor: syncing ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '13px'
+                   }}
+                 >
+                   <IconRefresh /> {syncing ? 'Syncing...' : 'Sync Live REDCap Data'}
+                 </button>
+
+                 <div style={{ display: 'flex', alignItems: 'center', fontSize: '11px', color: '#cbd5e1', marginTop: '4px' }}>
+                   <span style={{ width: '8px', height: '8px', backgroundColor: theme.success, borderRadius: '50%', marginRight: '5px' }}></span>
+                   Last Sync: {lastSyncTime}
+                 </div>
+               </div>
+
+               {/* Profile Column (Light visible button + Username directly underneath) */}
+               <div ref={profileMenuRef} style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                 <button
+                   onClick={() => setProfileMenuOpen(!profileMenuOpen)}
+                   style={{
+                     display: 'flex', alignItems: 'center', gap: '6px',
+                     padding: '8px 14px',
+                     backgroundColor: '#e2e8f0',   // Light color that is clearly visible on navy header
+                     color: '#0f172a',             // Dark text for contrast
+                     border: '1px solid #cbd5e1', borderRadius: '6px',
+                     cursor: 'pointer', fontWeight: 'bold', fontSize: '13px'
+                   }}
+                 >
+                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                     <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                     <circle cx="12" cy="7" r="4" />
+                   </svg>
+                   Profile
+                 </button>
+
+                 {/* Username underneath Profile button */}
+                 <div style={{ fontSize: '11px', color: '#cbd5e1', marginTop: '4px', fontWeight: 'bold' }}>
+                   {localStorage.getItem('displayName') || localStorage.getItem('userRole') || 'User'}
+                 </div>
+
+                 {profileMenuOpen && (
+                   <div style={{
+                     position: 'absolute', right: 0, top: '110%',
+                     backgroundColor: 'white', color: '#0f172a',
+                     borderRadius: '8px', boxShadow: '0 10px 25px rgba(0,0,0,0.25)',
+                     minWidth: '180px', zIndex: 1000, overflow: 'hidden',
+                     border: '1px solid #e2e8f0'
+                   }}>
+                     <div
+                       onClick={() => { setProfileMenuOpen(false); setShowProfileModal(true); }}
+                       style={{
+                         display: 'flex', alignItems: 'center', gap: '8px',
+                         padding: '10px 14px', cursor: 'pointer', fontSize: '13px',
+                         borderBottom: '1px solid #e2e8f0', fontWeight: 'bold'
+                       }}
+                     >
+                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                         <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                         <circle cx="12" cy="7" r="4" />
+                       </svg>
+                       My Profile
+                     </div>
+                     <div
+                       onClick={() => {
+                         setProfileMenuOpen(false);
+                         localStorage.removeItem('authToken');
+                         localStorage.removeItem('userRole');
+                         localStorage.removeItem('displayName');
+                         window.location.reload();
+                       }}
+                       style={{
+                         display: 'flex', alignItems: 'center', gap: '8px',
+                         padding: '10px 14px', cursor: 'pointer', fontSize: '13px',
+                         color: '#ef4444', fontWeight: 'bold'
+                       }}
+                     >
+                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                         <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                         <polyline points="16 17 21 12 16 7" />
+                         <line x1="21" y1="12" x2="9" y2="12" />
+                       </svg>
+                       Logout
+                     </div>
+                   </div>
+                 )}
+               </div>
+
              </div>
            </div>
-        </div>
+
+
+
+           </div>
       </header>
 
       {/* TABS & TOP ACTION BUTTONS */}
@@ -718,6 +861,11 @@ function App() {
         <button onClick={() => setActiveTab('targets')} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: isMobile ? '10px 8px' : '12px 20px', border: 'none', background: 'none', borderBottom: activeTab === 'targets' ? `3px solid ${theme.blue}` : '3px solid transparent', fontWeight: activeTab === 'targets' ? 'bold' : 'normal', cursor: 'pointer', color: activeTab === 'targets' ? theme.blue : theme.textMuted, fontSize: isMobile ? '12px' : '14px' }}>
           <IconTarget /> Target Status
         </button>
+                {isManager && (
+          <button onClick={() => setActiveTab('approvals')} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: isMobile ? '10px 8px' : '12px 20px', border: 'none', background: 'none', borderBottom: activeTab === 'approvals' ? `3px solid ${theme.blue}` : '3px solid transparent', fontWeight: activeTab === 'approvals' ? 'bold' : 'normal', cursor: 'pointer', color: activeTab === 'approvals' ? theme.blue : theme.textMuted, fontSize: isMobile ? '12px' : '14px' }}>
+            <IconShield /> User Approvals
+          </button>
+        )}
 
         <div style={{ marginLeft: isMobile ? '0' : 'auto', display: 'flex', flexWrap: isMobile ? 'wrap' : 'nowrap', alignItems: 'center', gap: '10px', padding: isMobile ? '8px 0' : '8px 0', width: isMobile ? '100%' : 'auto' }}>
            {activeTab === 'map' && (
@@ -726,11 +874,13 @@ function App() {
              </button>
            )}
 
-           <button onClick={() => setActiveTab('recent-surveys')} style={{ padding: '6px 12px', backgroundColor: theme.navy, color: 'white', border: 'none', borderRadius: '4px', fontWeight: 'bold', cursor: 'pointer', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                     <button onClick={() => setActiveTab('recent-surveys')} style={{ padding: '6px 12px', backgroundColor: theme.navy, color: 'white', border: 'none', borderRadius: '4px', fontWeight: 'bold', cursor: 'pointer', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '5px' }}>
              <IconList /> Recent Surveys
            </button>
 
-           <button onClick={() => setShowFullData(true)} style={{ padding: '6px 12px', backgroundColor: theme.success, color: 'white', border: 'none', borderRadius: '4px', fontWeight: 'bold', cursor: 'pointer', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '5px' }}>👁️ View All Data</button>
+                      <button onClick={() => setShowFullData(true)} style={{ padding: '6px 12px', backgroundColor: theme.success, color: 'white', border: 'none', borderRadius: '4px', fontWeight: 'bold', cursor: 'pointer', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '5px' }}>
+             👁️ View All Data
+           </button>
            <button onClick={() => handleExport(filteredSubmissions)} disabled={isExporting} style={{ padding: '6px 12px', backgroundColor: isExporting ? theme.textMuted : theme.blue, color: 'white', border: 'none', borderRadius: '4px', fontWeight: 'bold', cursor: isExporting ? 'not-allowed' : 'pointer', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '5px' }}>
              <IconExport /> {isExporting ? 'Exporting...' : 'Export Excel'}
            </button>
@@ -902,11 +1052,11 @@ function App() {
                   <label style={{ fontSize: '10px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '2px' }}>Officer / Enumerator</label>
                   <select value={filters.officer} onChange={e => setFilters({...filters, officer: e.target.value})} style={{ width: '100%', padding: '6px', borderRadius: '4px', border: `1px solid ${theme.border}`, fontSize: '12px', marginBottom: '4px' }}>
                     <option value="">All Officers</option>
-                    {OFFICERS.map(o => <option key={o} value={o}>{o}</option>)}
+                    {dynamicOfficers.map(o => <option key={o} value={o}>{o}</option>)}
                   </select>
                   <select value={filters.submittedBy} onChange={e => setFilters({...filters, submittedBy: e.target.value, otherEnumeratorText: ''})} style={{ width: '100%', padding: '6px', borderRadius: '4px', border: `1px solid ${theme.border}`, fontSize: '12px' }}>
                     <option value="">All Enumerators</option>
-                    {ENUMERATORS.map(e => <option key={e} value={e}>{e}</option>)}
+                    {dynamicEnumerators.map(e => <option key={e} value={e}>{e}</option>)}
                   </select>
                 </div>
 
@@ -942,8 +1092,8 @@ function App() {
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Date</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Shop Name</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Zone</th>
-                        <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Ward</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Circle</th>
+                        <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Ward</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Officer</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Submitted By</th>
                         <th style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold' }}>Overall Score %</th>
@@ -960,8 +1110,8 @@ function App() {
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px', color: theme.textMuted }}>{sub.date_of_assessment || "N/A"}</td>
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px', fontWeight: 'bold', color: theme.navy }}>{sub.shop_name || "N/A"}</td>
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>{sub.calculatedZone}</td>
-                            <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>{sub.calculatedWard}</td>
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>{sub.calculatedCircle}</td>
+                            <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>{sub.calculatedWard}</td>
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>{sub.zonal_officer_name || "N/A"}</td>
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>{sub.submitted_by || "N/A"}</td>
                             <td style={{ padding: isMobile ? '8px 10px' : '12px 15px' }}>
@@ -1110,8 +1260,8 @@ function App() {
                                         <div><strong>Date:</strong> {s.date_of_assessment || 'N/A'}</div>
                                         <div><strong>Owner:</strong> {s.owner_name || s.raw_data?.x12 || 'N/A'}</div>
                                         <div><strong>Zone:</strong> {s.calculatedZone}</div>
-                                        <div><strong>Ward:</strong> {s.calculatedWard}</div>
                                         <div><strong>Circle:</strong> {s.calculatedCircle}</div>
+                                        <div><strong>Ward:</strong> {s.calculatedWard}</div>
                                         <div><strong>Zonal Officer:</strong> {s.zonal_officer_name || 'N/A'}</div>
                                         <div><strong>Submitted By:</strong> {s.submitted_by || 'N/A'}</div>
                                         <div><strong>Risk Level:</strong> <span style={{ color: getRiskColor(s.risk_level), fontWeight: 'bold' }}>{s.risk_level}</span></div>
@@ -1243,8 +1393,8 @@ function App() {
                                     <div><strong>Date:</strong> {sub.date_of_assessment || 'N/A'}</div>
                                     <div><strong>Owner:</strong> {sub.owner_name || sub.raw_data?.x12 || 'N/A'}</div>
                                     <div><strong>Zone:</strong> {sub.calculatedZone}</div>
-                                    <div><strong>Ward:</strong> {sub.calculatedWard}</div>
                                     <div><strong>Circle:</strong> {sub.calculatedCircle}</div>
+                                    <div><strong>Ward:</strong> {sub.calculatedWard}</div>
                                     <div><strong>Zonal Officer:</strong> {sub.zonal_officer_name || 'N/A'}</div>
                                     <div><strong>Submitted By:</strong> {sub.submitted_by || 'N/A'}</div>
                                     <div><strong>Risk Level:</strong> <span style={{ color: pinColor, fontWeight: 'bold' }}>{sub.risk_level}</span></div>
@@ -1387,9 +1537,11 @@ function App() {
           {/* RENDER SEPARATE TAB FILES HERE */}
           {activeTab === 'analytics' && <AnalyticsTab submissions={processedSubmissions} />}
           {activeTab === 'targets' && <TargetStatusTab />}
-
+          {activeTab === 'approvals' && isManager && <ApprovalsTab />}
         </div>
       </div>
+            {/* Profile Modal */}
+      {showProfileModal && <ProfileModal onClose={() => setShowProfileModal(false)} />}
 
       {/* SYNC MODAL */}
       {syncMessage && (

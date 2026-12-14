@@ -1,4 +1,72 @@
 from django.db import models
+from django.db import models
+from django.contrib.auth.models import User
+from django.db.models.signals import post_save
+from django.dispatch import receiver
+
+
+
+# --- DROPDOWN CHOICES (Must match REDCap exactly) ---
+SUPERVISOR_CHOICES = (
+    ('Mohammed Nazeem', 'Mohammed Nazeem'),
+    ('K. Murali Mohan', 'K. Murali Mohan'),
+    ('V. Kranthi Kumar', 'V. Kranthi Kumar'),
+    ('Other', 'Other'),
+)
+
+ENUMERATOR_CHOICES = (
+    ('nagaraju1234', 'nagaraju1234'),
+    ('sirishareindia', 'sirishareindia'),
+    ('mounika_shareindia', 'mounika_shareindia'),
+    ('mohdsiraj', 'mohdsiraj'),
+    ('haadi_uddin20', 'haadi_uddin20'),
+    ('manish_india', 'manish_india'),
+    ('kaajpash', 'kaajpash'),
+    ('oyemahira00', 'oyemahira00'),
+    ('bhavani5566', 'bhavani5566'),
+    ('rathalavathsanthosh', 'rathalavathsanthosh'),
+    ('priyashareindia', 'priyashareindia'),
+    ('esther_india', 'esther_india'),
+    ('sujithshareindia', 'sujithshareindia'),
+    ('azeemuddin', 'azeemuddin'),
+    ('ranjith123', 'ranjith123'),
+    ('sampath06', 'sampath06'),
+    ('sai_ganesh', 'sai_ganesh'),
+    ('bharath13', 'bharath13'),
+    ('Other', 'Other'),
+)
+
+ROLE_CHOICES = (
+    ('MANAGER', 'Manager'),
+    ('SUPERVISOR', 'Supervisor'),
+    ('ENUMERATOR', 'Enumerator'),
+)
+
+class UserProfile(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE)
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES, default='ENUMERATOR')
+    display_name = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        help_text="Select your name. This MUST match the REDCap data exactly."
+    )
+    is_approved = models.BooleanField(default=False)
+
+    def __str__(self):
+        return f"{self.user.username} - {self.get_role_display()}"
+
+# Automatically create/save UserProfile when a User is created
+@receiver(post_save, sender=User)
+def create_user_profile(sender, instance, created, **kwargs):
+    if created:
+        UserProfile.objects.create(user=instance)
+
+@receiver(post_save, sender=User)
+def save_user_profile(sender, instance, **kwargs):
+    instance.userprofile.save()
+
+
 
 
 class KoboSubmission(models.Model):

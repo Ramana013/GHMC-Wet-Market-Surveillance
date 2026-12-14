@@ -8,14 +8,19 @@ function TargetStatusTab() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    Promise.all([axios.get('/api/submissions/'), axios.get('/api/target-shops/')])
+    const token = localStorage.getItem('authToken');
+    const authConfig = { headers: { Authorization: `Token ${token}` } };
+
+    Promise.all([
+      axios.get('/api/submissions/', authConfig),
+      axios.get('/api/target-shops/', authConfig)
+    ])
       .then(([subRes, targetRes]) => {
         const subs = subRes.data;
         const targets = targetRes.data;
 
-        // FIXED: Strictly use targets.length to display 2854
         const total = targets.length;
-        const completed = subs.length;
+        const completed = subs.length; // actual completed submissions (839)
         const remaining = Math.max(0, total - completed);
 
         setStats({ total, completed, remaining });

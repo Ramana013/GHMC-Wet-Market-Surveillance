@@ -1,13 +1,11 @@
 import pandas as pd
 from rest_framework import generics
 from rest_framework.views import APIView
-from rest_framework.response import Response
 from rest_framework.parsers import MultiPartParser, FormParser
 from .models import KoboSubmission, TargetShop
 from .serializers import KoboSubmissionSerializer, TargetShopSerializer
 import re
 from django.http import JsonResponse
-from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 from datetime import datetime, date
 from django.utils.dateparse import parse_datetime, parse_date
@@ -21,6 +19,445 @@ from openpyxl import Workbook
 import json
 import os
 import glob
+from .models import KoboSubmission, UserProfile
+from .serializers import KoboSubmissionSerializer
+from django.views.decorators.csrf import csrf_exempt
+from django.utils.decorators import method_decorator
+from django.contrib.auth.models import User
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.authtoken.views import ObtainAuthToken
+from rest_framework.authtoken.models import Token
+from .models import UserProfile
+from django.db import transaction
+from django.conf import settings
+from django.core.mail import send_mail
+
+EMAIL_REGEX = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
+# --- 1. AUTHENTICATION (LOGIN) ---
+@method_decorator(csrf_exempt, name='dispatch')
+class CustomAuthToken(ObtainAuthToken):
+    def post(self, request, *args, **kwargs):
+        serializer = self.serializer_class(data=request.data, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+        user = serializer.validated_data['user']
+
+        profile = getattr(user, 'userprofile', None)
+
+        if not user.is_superuser:
+            if profile is None or not getattr(profile, 'is_approved', False):
+                # THIS is the 403 error that React catches
+                return Response({'error': 'Pending Approval'}, status=403)
+
+        token, _ = Token.objects.get_or_create(user=user)
+        return Response({
+            'token': token.key,
+            'username': user.username,
+            'role': 'MANAGER' if user.is_superuser else (profile.role if profile else 'ENUMERATOR'),
+            'display_name': profile.display_name if profile else user.username,
+        })
+
+# --- 2. REGISTRATION ---
+@csrf_exempt
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def register_user(request):
+    data = request.data
+    username = data.get('username', '').strip()
+    email = data.get('email', '').strip()
+    password = data.get('password', '').strip()
+    role = data.get('role', 'ENUMERATOR')
+    display_name = data.get('display_name', username)
+
+    if not username or not password or not email:
+        return Response({'error': 'Username, email, and password are required.'}, status=400)
+
+    if not EMAIL_REGEX.match(email):
+        return Response({'error': 'Please enter a valid email address.'}, status=400)
+
+    if User.objects.filter(username=username).exists():
+        return Response({'error': 'Username already exists.'}, status=400)
+
+    try:
+        registered_at = timezone.now()
+
+        with transaction.atomic():
+            user = User.objects.create_user(username=username, email=email, password=password)
+            profile, _ = UserProfile.objects.get_or_create(user=user)
+            profile.role = role
+            profile.display_name = display_name
+            profile.is_approved = False  # Pending by default
+            profile.save()
+
+        # --- Dynamically Notify All Approved Managers / Superusers by Email ---
+        try:
+            manager_emails = set()
+
+            # 1. All approved users with role = 'MANAGER'
+            manager_profiles = UserProfile.objects.filter(
+                role='MANAGER', is_approved=True
+            ).select_related('user')
+            for mp in manager_profiles:
+                if mp.user.email and '@' in mp.user.email:
+                    manager_emails.add(mp.user.email.strip())
+
+            # 2. All Django superusers
+            superusers = User.objects.filter(is_superuser=True, is_active=True)
+            for su in superusers:
+                if su.email and '@' in su.email:
+                    manager_emails.add(su.email.strip())
+
+            # Optional fallback
+            fallback_email = getattr(settings, 'FALLBACK_MANAGER_EMAIL', '')
+            if fallback_email and '@' in fallback_email:
+                manager_emails.add(fallback_email.strip())
+
+            # Format time in a readable way (IST example)
+            reg_time_str = timezone.localtime(registered_at).strftime('%d-%m-%Y %H:%M:%S')
+
+            print(f"[DEBUG] Manager emails to notify: {manager_emails}")
+            print(f"[DEBUG] EMAIL_HOST_USER={settings.EMAIL_HOST_USER}, backend={settings.EMAIL_BACKEND}")
+
+            if manager_emails:
+                subject = "GHMC Dashboard Registration Request"
+                message = (
+                    f"Hello Manager,\n\n"
+                    f"A new user has requested access to the GHMC Dashboard (Project Soham).\n\n"
+                    f"--- Registration Details ---\n"
+                    f"Username:      {username}\n"
+                    f"Display Name:  {display_name}\n"
+                    f"Email:         {email}\n"
+                    f"Role:          {role}\n"
+                    f"Registered At: {reg_time_str}\n"
+                    f"----------------------------\n\n"
+                    f"Please log in to the dashboard (User Approvals tab) or Django Admin to Approve or Reject this request."
+                )
+                send_mail(
+                    subject,
+                    message,
+                    settings.DEFAULT_FROM_EMAIL,
+                    list(manager_emails),
+                    fail_silently=False   # <-- change to False so errors show up in console
+                )
+                print(f"[DEBUG] Registration notification email sent to: {list(manager_emails)}")
+            else:
+                print("[DEBUG] No manager emails found in DB. Email not sent.")
+
+        except Exception as email_err:
+            # Prints full error traceback in runserver terminal so you can diagnose
+            import traceback
+            traceback.print_exc()
+            print(f"[ERROR] Manager notification email error: {email_err}")
+
+        return Response({'status': 'success', 'message': 'Registered. Wait for admin approval.'}, status=201)
+
+    except Exception as e:
+        return Response({'error': str(e)}, status=500)
+
+
+# --- 3. MY PROFILE (GET / UPDATE) ---
+@api_view(['GET', 'PUT', 'PATCH'])
+@permission_classes([IsAuthenticated])
+def user_profile(request):
+    user = request.user
+    profile = getattr(user, 'userprofile', None)
+
+    if request.method == 'GET':
+        return Response({
+            'username': user.username,
+            'email': user.email,
+            'role': 'MANAGER' if user.is_superuser else (profile.role if profile else 'ENUMERATOR'),
+            'display_name': profile.display_name if profile else user.username,
+        })
+
+    data = request.data
+    new_username = data.get('username', '').strip()
+    new_email = data.get('email', '').strip()
+    new_password = data.get('password', '').strip()
+    new_display_name = data.get('display_name', '').strip()
+
+    if new_username and new_username != user.username:
+        if User.objects.filter(username=new_username).exclude(pk=user.pk).exists():
+            return Response({'error': 'Username already taken.'}, status=400)
+        user.username = new_username
+
+    if new_email:
+        if not EMAIL_REGEX.match(new_email):
+            return Response({'error': 'Please enter a valid email address.'}, status=400)
+        user.email = new_email
+
+    if new_password:
+        user.set_password(new_password)
+
+    user.save()
+
+    if profile:
+        if new_display_name:
+            profile.display_name = new_display_name
+        profile.save()
+
+    # Refresh token if password changed
+    if new_password:
+        Token.objects.filter(user=user).delete()
+    token, _ = Token.objects.get_or_create(user=user)
+
+    return Response({
+        'status': 'success',
+        'token': token.key,
+        'message': 'Profile updated successfully.'
+    })
+
+
+# --- 4. MANAGER: PENDING USER APPROVALS ---
+def _is_manager(user):
+    return user.is_superuser or (
+            hasattr(user, 'userprofile') and user.userprofile.role == 'MANAGER'
+    )
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def pending_users(request):
+    if not _is_manager(request.user):
+        return Response({'error': 'Manager access only.'}, status=403)
+
+    pending = UserProfile.objects.filter(is_approved=False).select_related('user')
+    data = [
+        {
+            'id': p.id,
+            'username': p.user.username,
+            'email': p.user.email,
+            'role': p.role,
+            'display_name': p.display_name,
+        }
+        for p in pending
+    ]
+    return Response(data)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def approve_user(request, profile_id):
+    if not _is_manager(request.user):
+        return Response({'error': 'Manager access only.'}, status=403)
+    try:
+        p = UserProfile.objects.select_related('user').get(pk=profile_id)
+    except UserProfile.DoesNotExist:
+        return Response({'error': 'Not found.'}, status=404)
+
+    p.is_approved = True
+    p.save()
+
+    # --- Send Approval Email to Registered User ---
+    try:
+        if p.user.email and '@' in p.user.email:
+            subject = "Project Soham Account Approved"
+            message = (
+                f"Hello {p.display_name or p.user.username},\n\n"
+                f"Your Project Soham account ({p.user.username}) has been APPROVED by the Manager.\n"
+                f"You can now log in to the dashboard with your credentials.\n\n"
+                f"Role: {p.role}\n\n"
+                f"Regards,\nProject Soham Team"
+            )
+            send_mail(
+                subject,
+                message,
+                settings.DEFAULT_FROM_EMAIL,
+                [p.user.email.strip()],
+                fail_silently=True
+            )
+    except Exception as email_err:
+        print(f"Approval email error: {email_err}")
+
+    return Response({'status': 'approved', 'username': p.user.username})
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def reject_user(request, profile_id):
+    if not _is_manager(request.user):
+        return Response({'error': 'Manager access only.'}, status=403)
+    try:
+        p = UserProfile.objects.select_related('user').get(pk=profile_id)
+    except UserProfile.DoesNotExist:
+        return Response({'error': 'Not found.'}, status=404)
+
+    username = p.user.username
+    user_email = (p.user.email or '').strip()
+    display_name = p.display_name or username
+
+    # --- Send Rejection Email BEFORE Deleting User ---
+    try:
+        if user_email and '@' in user_email:
+            subject = "Project Soham Registration Update"
+            message = (
+                f"Hello {display_name},\n\n"
+                f"Unfortunately, your registration request for Project Soham ({username}) has been REJECTED by the Manager.\n"
+                f"If you believe this is a mistake, please contact your administrator.\n\n"
+                f"Regards,\nProject Soham Team"
+            )
+            send_mail(
+                subject,
+                message,
+                settings.DEFAULT_FROM_EMAIL,
+                [user_email],
+                fail_silently=True
+            )
+    except Exception as email_err:
+        print(f"Rejection email error: {email_err}")
+
+    p.user.delete()
+    return Response({'status': 'rejected', 'username': username})
+
+
+# --- SYNC VIEW (Optimized for Render Memory) ---
+def sync_redcap_data(request):
+    redcap_url = getattr(settings, 'REDCAP_API_URL', 'https://ssrchappen.care/redcap/api/')
+    redcap_token = getattr(settings, 'REDCAP_API_TOKEN', '')
+
+    if not redcap_url or not redcap_token:
+        return JsonResponse({"error": "Missing REDCap credentials in .env"}, status=400)
+
+    data = {
+        'token': redcap_token, 'content': 'record', 'action': 'export',
+        'format': 'json', 'type': 'flat', 'rawOrLabel': 'raw', 'returnFormat': 'json'
+    }
+
+    try:
+        response = requests.post(redcap_url, data=data, timeout=120)
+        response.raise_for_status()
+        records = response.json()
+    except Exception as e:
+        return JsonResponse({"error": f"REDCap Error: {str(e)}"}, status=500)
+
+    existing_ids = set(KoboSubmission.objects.values_list('kobo_id', flat=True))
+    redcap_ids = set(str(rec.get('record_id')).strip() for rec in records if rec.get('record_id'))
+
+    deleted_ids = existing_ids - redcap_ids
+    if deleted_ids:
+        KoboSubmission.objects.filter(kobo_id__in=deleted_ids).delete()
+
+    new_submissions = []
+    updated_submissions = []
+    ids_to_update = [str(rec.get('record_id')).strip() for rec in records if
+                     str(rec.get('record_id')).strip() in existing_ids]
+
+    existing_objs = {}
+    chunk_size = 200
+    for i in range(0, len(ids_to_update), chunk_size):
+        chunk = ids_to_update[i:i + chunk_size]
+        for obj in KoboSubmission.objects.filter(kobo_id__in=chunk):
+            existing_objs[obj.kobo_id] = obj
+
+    for rec in records:
+        record_id = str(rec.get('record_id')).strip()
+        if not record_id: continue
+
+        # ... (Keep your existing parsing logic for x1, x2, lat, lon, etc.) ...
+        # [I am skipping the long parsing block here to save space, use your exact existing one]
+
+        x1 = rec.get('x1', '')
+        x2 = rec.get('x2', '')
+        x3 = rec.get('x3', '')
+        x10 = rec.get('x10', '')
+        x12 = rec.get('x12', '')
+        x13 = rec.get('x13', '')
+        x16 = rec.get('x16', '')
+        x4 = rec.get('x4', '')
+
+        lat_str = rec.get('x18_latitude')
+        lon_str = rec.get('x18_longitude')
+        lat, lon = None, None
+        if lat_str and lon_str:
+            try:
+                lat, lon = float(lat_str), float(lon_str)
+            except ValueError:
+                pass
+
+        date_of_assessment = None
+        if x4:
+            try:
+                date_of_assessment = datetime.strptime(x4, '%d-%m-%Y').date()
+            except ValueError:
+                try:
+                    date_of_assessment = datetime.strptime(x4, '%Y-%m-%d').date()
+                except ValueError:
+                    pass
+
+        risk_level = rec.get('final_class', '')
+        x19_file = rec.get('x19', '')
+        x11a_file = rec.get('x11a', '')
+
+        x19_ext = os.path.splitext(x19_file)[1] if x19_file else '.jpg'
+        x11a_ext = os.path.splitext(x11a_file)[1] if x11a_file else '.jpg'
+
+        stall_url = f"/media/stall_photos/{record_id}{x19_ext}" if x19_file else None
+        license_url = f"/media/license_photos/{record_id}{x11a_ext}" if x11a_file else None
+
+        if record_id in existing_ids:
+            obj = existing_objs.get(record_id)
+            if obj and obj.raw_data:
+                if obj.raw_data.get('x19') != x19_file:
+                    for old_file in glob.glob(
+                            os.path.join(settings.BASE_DIR, 'media', 'stall_photos', f"{record_id}.*")):
+                        try:
+                            os.remove(old_file)
+                        except Exception:
+                            pass
+                if obj.raw_data.get('x11a') != x11a_file:
+                    for old_file in glob.glob(
+                            os.path.join(settings.BASE_DIR, 'media', 'license_photos', f"{record_id}.*")):
+                        try:
+                            os.remove(old_file)
+                        except Exception:
+                            pass
+
+        raw_data = rec.copy()
+        raw_data['_geolocation'] = [lat, lon]
+
+        if record_id in existing_ids and record_id in existing_objs:
+            obj = existing_objs[record_id]
+            obj.stall_id = str(x1)
+            obj.zonal_officer = str(x3)
+            obj.enumerator_id = str(x2)
+            obj.shop_name = str(x10)
+            obj.owner_name = str(x12)
+            obj.owner_mobile = str(x13)
+            obj.shop_address = str(x16)
+            obj.date_of_assessment = date_of_assessment
+            obj.risk_level = str(risk_level)
+            obj.latitude = lat
+            obj.longitude = lon
+            obj.submission_time = timezone.now()
+            obj.stall_photo_url = stall_url
+            obj.license_photo_url = license_url
+            obj.raw_data = raw_data
+            updated_submissions.append(obj)
+        else:
+            obj = KoboSubmission(
+                kobo_id=record_id, stall_id=str(x1), zonal_officer=str(x3),
+                enumerator_id=str(x2), shop_name=str(x10), owner_name=str(x12),
+                owner_mobile=str(x13), shop_address=str(x16),
+                date_of_assessment=date_of_assessment, risk_level=str(risk_level),
+                latitude=lat, longitude=lon, submission_time=timezone.now(),
+                stall_photo_url=stall_url, license_photo_url=license_url, raw_data=raw_data
+            )
+            new_submissions.append(obj)
+
+    with transaction.atomic():
+        if new_submissions: KoboSubmission.objects.bulk_create(new_submissions, batch_size=200)
+        if updated_submissions:
+            KoboSubmission.objects.bulk_update(
+                updated_submissions,
+                fields=['stall_id', 'zonal_officer', 'enumerator_id', 'shop_name', 'owner_name', 'owner_mobile',
+                        'shop_address', 'date_of_assessment', 'risk_level', 'latitude', 'longitude', 'submission_time',
+                        'stall_photo_url', 'license_photo_url', 'raw_data'],
+                batch_size=200
+            )
+
+    return JsonResponse({"status": "success", "created": len(new_submissions), "updated": len(updated_submissions)},
+                        status=200)
 
 # ==========================================
 # EXACT FIELD CHOICES FROM REDCAP DATA DICTIONARY
@@ -413,202 +850,6 @@ def update_target_shops_status():
 from django.db import transaction
 
 
-def sync_redcap_data(request):
-    redcap_url = getattr(settings, 'REDCAP_API_URL', 'https://ssrchappen.care/redcap/api/')
-    redcap_token = getattr(settings, 'REDCAP_API_TOKEN', '')
-
-    if not redcap_url or not redcap_token:
-        return JsonResponse({"error": "Missing REDCap credentials in .env"}, status=400)
-
-    data = {
-        'token': redcap_token, 'content': 'record', 'action': 'export',
-        'format': 'json', 'type': 'flat', 'rawOrLabel': 'raw', 'returnFormat': 'json'
-    }
-
-    try:
-        # Increased timeout to 120 to allow the server to process without being killed
-        response = requests.post(redcap_url, data=data, timeout=120)
-        response.raise_for_status()
-        records = response.json()
-    except Exception as e:
-        return JsonResponse({"error": f"REDCap Error: {str(e)}"}, status=500)
-
-    # --- OPTIMIZATION 1: Memory-Efficient DB Fetching ---
-    # Instead of loading ALL objects, we just get the IDs.
-    existing_ids = set(KoboSubmission.objects.values_list('kobo_id', flat=True))
-    redcap_ids = set(str(rec.get('record_id')).strip() for rec in records if rec.get('record_id'))
-
-    # Delete orphaned records
-    deleted_ids = existing_ids - redcap_ids
-    if deleted_ids:
-        KoboSubmission.objects.filter(kobo_id__in=deleted_ids).delete()
-
-    new_submissions = []
-    updated_submissions = []
-
-    # We only need to fetch objects that actually exist and are being updated
-    ids_to_update = [str(rec.get('record_id')).strip() for rec in records if
-                     str(rec.get('record_id')).strip() in existing_ids]
-
-    # Fetch only the objects that need updating, chunked to prevent memory spikes
-    existing_objs = {}
-    chunk_size = 200
-    for i in range(0, len(ids_to_update), chunk_size):
-        chunk = ids_to_update[i:i + chunk_size]
-        for obj in KoboSubmission.objects.filter(kobo_id__in=chunk):
-            existing_objs[obj.kobo_id] = obj
-
-    for rec in records:
-        record_id = str(rec.get('record_id')).strip()
-        if not record_id: continue
-
-        # --- YOUR EXISTING PARSING LOGIC ---
-        x1 = rec.get('x1', '')
-        x2 = rec.get('x2', '')
-        x3 = rec.get('x3', '')
-        x10 = rec.get('x10', '')
-        x12 = rec.get('x12', '')
-        x13 = rec.get('x13', '')
-        x16 = rec.get('x16', '')
-        x4 = rec.get('x4', '')
-
-        lat_str = rec.get('x18_latitude')
-        lon_str = rec.get('x18_longitude')
-        lat, lon = None, None
-
-        if lat_str and lon_str:
-            try:
-                lat, lon = float(lat_str), float(lon_str)
-            except ValueError:
-                pass
-        else:
-            x18_raw = rec.get('x18', '')
-            if isinstance(x18_raw, str) and ' ' in x18_raw:
-                parts = x18_raw.split()
-                if len(parts) >= 2:
-                    try:
-                        lat, lon = float(parts[0]), float(parts[1])
-                    except ValueError:
-                        pass
-            elif isinstance(x18_raw, str) and ',' in x18_raw:
-                parts = x18_raw.split(',')
-                if len(parts) >= 2:
-                    try:
-                        lat, lon = float(parts[0].strip()), float(parts[1].strip())
-                    except ValueError:
-                        pass
-
-        date_of_assessment = None
-        if x4:
-            try:
-                date_of_assessment = datetime.strptime(x4, '%d-%m-%Y').date()
-            except ValueError:
-                try:
-                    date_of_assessment = datetime.strptime(x4, '%Y-%m-%d').date()
-                except ValueError:
-                    pass
-
-        risk_level = rec.get('final_class', '')
-        x19_file = rec.get('x19', '')
-        x11a_file = rec.get('x11a', '')
-
-        x19_ext = os.path.splitext(x19_file)[1] if x19_file else '.jpg'
-        x11a_ext = os.path.splitext(x11a_file)[1] if x11a_file else '.jpg'
-
-        stall_url = f"/media/stall_photos/{record_id}{x19_ext}" if x19_file else None
-        license_url = f"/media/license_photos/{record_id}{x11a_ext}" if x11a_file else None
-
-        # --- YOUR EXISTING IMAGE CLEANUP LOGIC ---
-        if record_id in existing_ids:
-            obj = existing_objs.get(record_id)
-            if obj and obj.raw_data:
-                # Check Stall Photo changes
-                if obj.raw_data.get('x19') != x19_file:
-                    for old_file in glob.glob(
-                            os.path.join(settings.BASE_DIR, 'media', 'stall_photos', f"{record_id}.*")):
-                        try:
-                            os.remove(old_file)
-                        except Exception:
-                            pass
-
-                # Check License Photo changes
-                if obj.raw_data.get('x11a') != x11a_file:
-                    for old_file in glob.glob(
-                            os.path.join(settings.BASE_DIR, 'media', 'license_photos', f"{record_id}.*")):
-                        try:
-                            os.remove(old_file)
-                        except Exception:
-                            pass
-
-        raw_data = rec.copy()
-        raw_data['_geolocation'] = [lat, lon]
-
-        # --- YOUR EXISTING UPDATE/CREATE LOGIC ---
-        if record_id in existing_ids and record_id in existing_objs:
-            obj = existing_objs[record_id]
-            obj.stall_id = str(x1)
-            obj.zonal_officer = str(x3)
-            obj.enumerator_id = str(x2)
-            obj.shop_name = str(x10)
-            obj.owner_name = str(x12)
-            obj.owner_mobile = str(x13)
-            obj.shop_address = str(x16)
-            obj.date_of_assessment = date_of_assessment
-            obj.risk_level = str(risk_level)
-            obj.latitude = lat
-            obj.longitude = lon
-            obj.submission_time = timezone.now()
-            obj.stall_photo_url = stall_url
-            obj.license_photo_url = license_url
-            obj.raw_data = raw_data
-            updated_submissions.append(obj)
-        else:
-            obj = KoboSubmission(
-                kobo_id=record_id,
-                stall_id=str(x1),
-                zonal_officer=str(x3),
-                enumerator_id=str(x2),
-                shop_name=str(x10),
-                owner_name=str(x12),
-                owner_mobile=str(x13),
-                shop_address=str(x16),
-                date_of_assessment=date_of_assessment,
-                risk_level=str(risk_level),
-                latitude=lat,
-                longitude=lon,
-                submission_time=timezone.now(),
-                stall_photo_url=stall_url,
-                license_photo_url=license_url,
-                raw_data=raw_data
-            )
-            new_submissions.append(obj)
-
-    # --- OPTIMIZATION 2: Save in smaller batches to prevent memory spikes ---
-    with transaction.atomic():
-        if new_submissions:
-            KoboSubmission.objects.bulk_create(new_submissions, batch_size=200)
-        if updated_submissions:
-            KoboSubmission.objects.bulk_update(
-                updated_submissions,
-                fields=[
-                    'stall_id', 'zonal_officer', 'enumerator_id', 'shop_name',
-                    'owner_name', 'owner_mobile', 'shop_address', 'date_of_assessment',
-                    'risk_level', 'latitude', 'longitude', 'submission_time',
-                    'stall_photo_url', 'license_photo_url', 'raw_data'
-                ],
-                batch_size=200
-            )
-
-    # Keep your target shop status update
-    update_target_shops_status()
-
-    return JsonResponse({
-        "status": "success",
-        "created": len(new_submissions),
-        "updated": len(updated_submissions)
-    }, status=200)
-
-
 def download_redcap_images(request):
     redcap_url = getattr(settings, 'REDCAP_API_URL')
     redcap_token = getattr(settings, 'REDCAP_API_TOKEN')
@@ -694,19 +935,35 @@ def export_full_excel(request):
         except Exception as e:
             return HttpResponse(f"Error parsing payload: {e}", status=400)
 
-    # Fetch submissions safely
+    # Fetch submissions safely (role-filtered)
     try:
+        user = request.user
+        profile = getattr(user, 'userprofile', None)
+
+        if user.is_authenticated:
+            if user.is_superuser or (profile and profile.role == 'MANAGER'):
+                base_qs = KoboSubmission.objects.all()
+            elif profile and profile.role == 'SUPERVISOR' and profile.display_name:
+                code = ZONAL_OFFICER_CODES.get(profile.display_name, profile.display_name)
+                base_qs = KoboSubmission.objects.filter(zonal_officer=code)
+            elif profile and profile.role == 'ENUMERATOR' and profile.display_name:
+                code = ENUMERATOR_CODES.get(profile.display_name, profile.display_name)
+                base_qs = KoboSubmission.objects.filter(enumerator_id=code)
+            else:
+                base_qs = KoboSubmission.objects.none()
+        else:
+            base_qs = KoboSubmission.objects.all()
+
         if record_ids:
-            # Fetch in chunks to prevent database timeouts on Render
             submissions = []
             chunk_size = 500
             for i in range(0, len(record_ids), chunk_size):
                 chunk = record_ids[i:i + chunk_size]
-                records = KoboSubmission.objects.filter(kobo_id__in=chunk)
+                records = base_qs.filter(kobo_id__in=chunk)
                 record_dict = {str(r.kobo_id): r for r in records}
                 submissions.extend([record_dict[str(rid)] for rid in chunk if str(rid) in record_dict])
         else:
-            submissions = list(KoboSubmission.objects.all())
+            submissions = list(base_qs)
 
         target_shops = list(TargetShop.objects.all())
     except Exception as e:
@@ -934,9 +1191,48 @@ def kobo_webhook(request):
         return JsonResponse({"status": "error", "message": str(e)}, status=500)
 
 
+
+ZONAL_OFFICER_CODES = {
+    'Mohammed Nazeem': '1',
+    'K. Murali Mohan': '2',
+    'V. Kranthi Kumar': '3',
+    'Other': '4',
+}
+
+ENUMERATOR_CODES = {
+    'mohdsiraj': '1', 'haadi_uddin20': '2', 'manish_india': '3', 'kaajpash': '4',
+    'nagaraju1234': '5', 'oyemahira00': '6', 'bhavani5566': '7',
+    'rathalavathsanthosh': '8', 'mounika_shareindia': '9', 'priyashareindia': '10',
+    'esther_india': '11', 'sirishareindia': '12', 'sujithshareindia': '13',
+    'azeemuddin': '14', 'ranjith123': '15', 'sampath06': '16',
+    'sai_ganesh': '17', 'bharath13': '18', 'other': '19',
+}
+
+
 class KoboSubmissionListView(generics.ListAPIView):
-    queryset = KoboSubmission.objects.all().order_by('-submission_time')
     serializer_class = KoboSubmissionSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+        profile = getattr(user, 'userprofile', None)
+
+        if user.is_superuser or (profile and profile.role == 'MANAGER'):
+            return KoboSubmission.objects.all().order_by('-submission_time')
+
+        if profile and profile.role == 'SUPERVISOR' and profile.display_name:
+            code = ZONAL_OFFICER_CODES.get(profile.display_name, profile.display_name)
+            return KoboSubmission.objects.filter(
+                zonal_officer=code
+            ).order_by('-submission_time')
+
+        if profile and profile.role == 'ENUMERATOR' and profile.display_name:
+            code = ENUMERATOR_CODES.get(profile.display_name, profile.display_name)
+            return KoboSubmission.objects.filter(
+                enumerator_id=code
+            ).order_by('-submission_time')
+
+        return KoboSubmission.objects.none()
 
     def list(self, request, *args, **kwargs):
         response = super().list(request, *args, **kwargs)

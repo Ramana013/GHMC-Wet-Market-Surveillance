@@ -48,3 +48,18 @@ dist/
 .vscode/
 .idea/
 .DS_Store
+
+ghmc-frontend/public/extracted_geojson/
+ghmc-frontend/public/Map_Exports/
+ghmc-frontend/public/Rajendranagar_geojson_files/
+ghmc-frontend/public/Shamshabad_geojson_files/
+ghmc-frontend/public/*.zip
+ghmc-frontend/public/extract_geojson.py
+
+# Also ignore copies at project root/public if they exist
+public/extracted_geojson/
+public/Map_Exports/
+public/Rajendranagar_geojson_files/
+public/Shamshabad_geojson_files/
+public/*.zip
+public/extract_geojson.py
