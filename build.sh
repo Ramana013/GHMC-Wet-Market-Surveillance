@@ -19,3 +19,6 @@ python manage.py migrate
 echo "Starting Excel load..."
 python manage.py load_excel
 echo "Excel load finished!"
+#!/usr/bin/env bash
+pip install -r requirements.txt
+python manage.py migrate

@@ -19,6 +19,7 @@ from openpyxl import Workbook
 import json
 import os
 import glob
+import threading
 from .models import KoboSubmission, UserProfile
 from .serializers import KoboSubmissionSerializer
 from django.views.decorators.csrf import csrf_exempt
@@ -35,6 +36,43 @@ from django.conf import settings
 from django.core.mail import send_mail
 
 EMAIL_REGEX = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
+
+def send_email_async(subject, message, recipient_list):
+    """Send email via Brevo HTTPS API in a background thread (Render blocks SMTP)."""
+    def _send():
+        api_key = os.environ.get('BREVO_API_KEY', '')
+        sender_email = os.environ.get('BREVO_SENDER_EMAIL', 'projectsoham2026@gmail.com')
+        sender_name = os.environ.get('BREVO_SENDER_NAME', 'GHMC Dashboard')
+
+        if not api_key or not recipient_list:
+            print("[EMAIL] Missing BREVO_API_KEY or recipients")
+            return
+
+        url = "https://api.brevo.com/v3/smtp/email"
+        headers = {
+            "accept": "application/json",
+            "content-type": "application/json",
+            "api-key": api_key,
+        }
+        for recipient in recipient_list:
+            try:
+                res = requests.post(
+                    url,
+                    json={
+                        "sender": {"name": sender_name, "email": sender_email},
+                        "to": [{"email": recipient}],
+                        "subject": subject,
+                        "textContent": message,
+                    },
+                    headers=headers,
+                    timeout=10,
+                )
+                if res.status_code not in (200, 201):
+                    print(f"[EMAIL] Brevo error {res.status_code}: {res.text}")
+            except Exception as e:
+                print(f"[EMAIL] Brevo request failed: {e}")
+
+    threading.Thread(target=_send, daemon=True).start()
 # --- 1. AUTHENTICATION (LOGIN) ---
 @method_decorator(csrf_exempt, name='dispatch')
 class CustomAuthToken(ObtainAuthToken):
@@ -108,16 +146,12 @@ def register_user(request):
                 if su.email and '@' in su.email:
                     manager_emails.add(su.email.strip())
 
-            # Optional fallback
+            # 3. Optional fallback from settings
             fallback_email = getattr(settings, 'FALLBACK_MANAGER_EMAIL', '')
             if fallback_email and '@' in fallback_email:
                 manager_emails.add(fallback_email.strip())
 
-            # Format time in a readable way (IST example)
             reg_time_str = timezone.localtime(registered_at).strftime('%d-%m-%Y %H:%M:%S')
-
-            print(f"[DEBUG] Manager emails to notify: {manager_emails}")
-            print(f"[DEBUG] EMAIL_HOST_USER={settings.EMAIL_HOST_USER}, backend={settings.EMAIL_BACKEND}")
 
             if manager_emails:
                 subject = "GHMC Dashboard Registration Request"
@@ -133,28 +167,14 @@ def register_user(request):
                     f"----------------------------\n\n"
                     f"Please log in to the dashboard (User Approvals tab) or Django Admin to Approve or Reject this request."
                 )
-                send_mail(
-                    subject,
-                    message,
-                    settings.DEFAULT_FROM_EMAIL,
-                    list(manager_emails),
-                    fail_silently=False   # <-- change to False so errors show up in console
-                )
-                print(f"[DEBUG] Registration notification email sent to: {list(manager_emails)}")
-            else:
-                print("[DEBUG] No manager emails found in DB. Email not sent.")
-
+                send_email_async(subject, message, list(manager_emails))
         except Exception as email_err:
-            # Prints full error traceback in runserver terminal so you can diagnose
-            import traceback
-            traceback.print_exc()
-            print(f"[ERROR] Manager notification email error: {email_err}")
+            print(f"Manager notification email error: {email_err}")
 
         return Response({'status': 'success', 'message': 'Registered. Wait for admin approval.'}, status=201)
 
     except Exception as e:
         return Response({'error': str(e)}, status=500)
-
 
 # --- 3. MY PROFILE (GET / UPDATE) ---
 @api_view(['GET', 'PUT', 'PATCH'])

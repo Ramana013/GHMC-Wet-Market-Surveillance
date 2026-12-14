@@ -26,8 +26,7 @@ REACT_BUILD_DIR = os.path.join(BASE_DIR, 'ghmc-frontend', 'build')
 
 
 # Security
-DEBUG = True
-# DEBUG = os.environ.get('DJANGO_DEBUG', 'False') == 'True'
+DEBUG = os.environ.get('DJANGO_DEBUG', 'False') == 'True'
 SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'fallback-secret-key')
 
 # Quick-start development settings - unsuitable for production
