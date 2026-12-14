@@ -280,13 +280,7 @@ def approve_user(request, profile_id):
                 f"Role: {p.role}\n\n"
                 f"Regards,\nProject Soham Team"
             )
-            send_mail(
-                subject,
-                message,
-                settings.DEFAULT_FROM_EMAIL,
-                [p.user.email.strip()],
-                fail_silently=True
-            )
+            send_email_async(subject, message, [p.user.email.strip()])
     except Exception as email_err:
         print(f"Approval email error: {email_err}")
 
@@ -317,13 +311,7 @@ def reject_user(request, profile_id):
                 f"If you believe this is a mistake, please contact your administrator.\n\n"
                 f"Regards,\nProject Soham Team"
             )
-            send_mail(
-                subject,
-                message,
-                settings.DEFAULT_FROM_EMAIL,
-                [user_email],
-                fail_silently=True
-            )
+            send_email_async(subject, message, [user_email])
     except Exception as email_err:
         print(f"Rejection email error: {email_err}")
 
