@@ -38,16 +38,13 @@ from django.core.mail import send_mail
 EMAIL_REGEX = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
 
 def send_email_async(subject, message, recipient_list):
-    """Send email via Brevo HTTPS API in a background thread (Render blocks SMTP)."""
     def _send():
         api_key = os.environ.get('BREVO_API_KEY', '')
         sender_email = os.environ.get('BREVO_SENDER_EMAIL', 'projectsoham2026@gmail.com')
         sender_name = os.environ.get('BREVO_SENDER_NAME', 'GHMC Dashboard')
-
         if not api_key or not recipient_list:
             print("[EMAIL] Missing BREVO_API_KEY or recipients")
             return
-
         url = "https://api.brevo.com/v3/smtp/email"
         headers = {
             "accept": "application/json",
@@ -67,12 +64,12 @@ def send_email_async(subject, message, recipient_list):
                     headers=headers,
                     timeout=10,
                 )
-                if res.status_code not in (200, 201):
-                    print(f"[EMAIL] Brevo error {res.status_code}: {res.text}")
+                print(f"[EMAIL] Brevo response {res.status_code}: {res.text[:200]}")
             except Exception as e:
                 print(f"[EMAIL] Brevo request failed: {e}")
 
-    threading.Thread(target=_send, daemon=True).start()
+    threading.Thread(target=_send).start()
+
 # --- 1. AUTHENTICATION (LOGIN) ---
 @method_decorator(csrf_exempt, name='dispatch')
 class CustomAuthToken(ObtainAuthToken):
