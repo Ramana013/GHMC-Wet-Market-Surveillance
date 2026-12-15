@@ -10,6 +10,18 @@ const ENUMERATORS = [
   "rathalavathsanthosh", "priyashareindia", "esther_india", "sujithshareindia",
   "azeemuddin", "ranjith123", "sampath06", "sai_ganesh", "bharath13", "Other"
 ];
+const MANAGERS = [
+  "GHMC - R V KARNAN",
+  "GHMC - N. RAVI KIRAN",
+  "GHMC - Dr. AMAR SINGH NAIK",
+  "GHMC - Dr. ABDUL WAHIL",
+  "GHMC - Dr. NISHITHA",
+  "ShareIndia - Dr Ramesh Reddy Allam",
+  "ShareIndia - Dr Yeswanth Naidu",
+  "ShareIndia - Bhaskar Tiwary",
+  "ShareIndia - Dr. Upendar Kasam",
+  "Other",
+];
 
 function Login({ onLoginSuccess }) {
   const [mode, setMode] = useState('login');       // 'login' | 'register'
@@ -56,11 +68,11 @@ function Login({ onLoginSuccess }) {
 
     // Determine the final display name based on role and dropdown
     let finalDisplayName = username;
-    if (role === 'SUPERVISOR' || role === 'ENUMERATOR') {
-      finalDisplayName = displayName === 'Other' ? otherName : displayName;
-    }
+        if (['MANAGER', 'SUPERVISOR', 'ENUMERATOR'].includes(role)) {
+          finalDisplayName = displayName === 'Other' ? otherName : displayName;
+        }
 
-    if ((role === 'SUPERVISOR' || role === 'ENUMERATOR') && !finalDisplayName) {
+    if (['MANAGER', 'SUPERVISOR', 'ENUMERATOR'].includes(role) && !finalDisplayName) {
       setError('Please select or enter your name.');
       setLoading(false);
       return;
@@ -121,18 +133,21 @@ function Login({ onLoginSuccess }) {
               </label>
 
               {/* Show name dropdown ONLY if Supervisor or Enumerator */}
-              {(role === 'SUPERVISOR' || role === 'ENUMERATOR') && (
-                <label>Select Your Name
-                  <select value={displayName} onChange={e => setDisplayName(e.target.value)} required
-                          style={{ width: '100%', padding: '10px', marginTop: '4px', borderRadius: '6px', border: '1px solid #cbd5e1' }}>
-                    <option value="">-- Select your name --</option>
-                    {role === 'SUPERVISOR'
-                      ? SUPERVISORS.map(s => <option key={s} value={s}>{s}</option>)
-                      : ENUMERATORS.map(en => <option key={en} value={en}>{en}</option>)
-                    }
-                  </select>
-                </label>
-              )}
+              {['MANAGER', 'SUPERVISOR', 'ENUMERATOR'].includes(role) && (
+                  <label>Select Your Name
+                    <select
+                      value={displayName}
+                      onChange={e => setDisplayName(e.target.value)}
+                      required
+                      style={{ width: '100%', padding: '10px', marginTop: '4px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                    >
+                      <option value="">-- Select your name --</option>
+                      {role === 'MANAGER' && MANAGERS.map(m => <option key={m} value={m}>{m}</option>)}
+                      {role === 'SUPERVISOR' && SUPERVISORS.map(s => <option key={s} value={s}>{s}</option>)}
+                      {role === 'ENUMERATOR' && ENUMERATORS.map(en => <option key={en} value={en}>{en}</option>)}
+                    </select>
+                  </label>
+                )}
 
               {/* Show text input if they select "Other" */}
               {displayName === 'Other' && (
