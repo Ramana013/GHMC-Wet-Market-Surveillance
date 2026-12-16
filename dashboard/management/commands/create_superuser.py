@@ -3,8 +3,9 @@ from django.contrib.auth.models import User
 from django.db import transaction
 import os
 
+
 class Command(BaseCommand):
-    help = 'Create superuser from environment variables'
+    help = 'Create or update superuser from environment variables'
 
     def handle(self, *args, **options):
         username = os.environ.get('DJANGO_SUPERUSER_USERNAME')
@@ -15,8 +16,16 @@ class Command(BaseCommand):
             self.stdout.write('Missing DJANGO_SUPERUSER_USERNAME or DJANGO_SUPERUSER_PASSWORD, skipping.')
             return
 
-        if User.objects.filter(username=username).exists():
-            self.stdout.write(f'Superuser {username} already exists, skipping.')
+        existing = User.objects.filter(username=username).first()
+        if existing:
+            existing.set_password(password)
+            existing.is_superuser = True
+            existing.is_staff = True
+            existing.is_active = True
+            if email and not existing.email:
+                existing.email = email
+            existing.save()
+            self.stdout.write(f'Superuser {username} updated successfully.')
             return
 
         with transaction.atomic():
