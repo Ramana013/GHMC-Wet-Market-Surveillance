@@ -45,6 +45,7 @@ ROLE_CHOICES = (
 class UserProfile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE)
     role = models.CharField(max_length=20, choices=ROLE_CHOICES, default='ENUMERATOR')
+    mobile_number = models.CharField(max_length=20, default='', blank=False)
     display_name = models.CharField(
         max_length=100,
         blank=True,

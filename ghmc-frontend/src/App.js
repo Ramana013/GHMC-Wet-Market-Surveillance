@@ -11,6 +11,7 @@ import TargetStatusTab from './TargetStatusTab';
 import Login from './Login'; //
 import ProfileModal from './ProfileModal';
 import ApprovalsTab from './ApprovalsTab';
+import AdminTab from './AdminTab';
 
 // --- IMPORT LOGO FROM SRC FOLDER ---
 import logoPwa from './images/pwa-512x512.png';
@@ -247,8 +248,9 @@ function App() {
    const [showProfileModal, setShowProfileModal] = useState(false);
 
   const userRole = localStorage.getItem('userRole') || 'ENUMERATOR';
-  const isManager = userRole === 'MANAGER';
-  const [isAuthenticated, setIsAuthenticated] = useState(!!localStorage.getItem('authToken'));
+    const isSuperuser = localStorage.getItem('isSuperuser') === 'true';
+    const isManager = userRole === 'MANAGER';
+    const [isAuthenticated, setIsAuthenticated] = useState(!!localStorage.getItem('authToken'));
 
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef(null);
@@ -819,10 +821,11 @@ function App() {
                      </div>
                      <div
                        onClick={() => {
-                         setProfileMenuOpen(false);
+                                                  setProfileMenuOpen(false);
                          localStorage.removeItem('authToken');
                          localStorage.removeItem('userRole');
                          localStorage.removeItem('displayName');
+                         localStorage.removeItem('isSuperuser');
                          window.location.reload();
                        }}
                        style={{
@@ -861,11 +864,18 @@ function App() {
         <button onClick={() => setActiveTab('targets')} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: isMobile ? '10px 8px' : '12px 20px', border: 'none', background: 'none', borderBottom: activeTab === 'targets' ? `3px solid ${theme.blue}` : '3px solid transparent', fontWeight: activeTab === 'targets' ? 'bold' : 'normal', cursor: 'pointer', color: activeTab === 'targets' ? theme.blue : theme.textMuted, fontSize: isMobile ? '12px' : '14px' }}>
           <IconTarget /> Target Status
         </button>
-                {isManager && (
+
+                {isSuperuser && (
           <button onClick={() => setActiveTab('approvals')} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: isMobile ? '10px 8px' : '12px 20px', border: 'none', background: 'none', borderBottom: activeTab === 'approvals' ? `3px solid ${theme.blue}` : '3px solid transparent', fontWeight: activeTab === 'approvals' ? 'bold' : 'normal', cursor: 'pointer', color: activeTab === 'approvals' ? theme.blue : theme.textMuted, fontSize: isMobile ? '12px' : '14px' }}>
             <IconShield /> User Approvals
           </button>
         )}
+        {isSuperuser && (
+          <button onClick={() => setActiveTab('admin')} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: isMobile ? '10px 8px' : '12px 20px', border: 'none', background: 'none', borderBottom: activeTab === 'admin' ? `3px solid ${theme.blue}` : '3px solid transparent', fontWeight: activeTab === 'admin' ? 'bold' : 'normal', cursor: 'pointer', color: activeTab === 'admin' ? theme.blue : theme.textMuted, fontSize: isMobile ? '12px' : '14px' }}>
+            <IconShield /> Admin
+          </button>
+        )}
+
 
         <div style={{ marginLeft: isMobile ? '0' : 'auto', display: 'flex', flexWrap: isMobile ? 'wrap' : 'nowrap', alignItems: 'center', gap: '10px', padding: isMobile ? '8px 0' : '8px 0', width: isMobile ? '100%' : 'auto' }}>
            {activeTab === 'map' && (
@@ -1537,7 +1547,8 @@ function App() {
           {/* RENDER SEPARATE TAB FILES HERE */}
           {activeTab === 'analytics' && <AnalyticsTab submissions={processedSubmissions} />}
           {activeTab === 'targets' && <TargetStatusTab />}
-          {activeTab === 'approvals' && isManager && <ApprovalsTab />}
+          {activeTab === 'approvals' && isSuperuser && <ApprovalsTab />}
+          {activeTab === 'admin' && isSuperuser && <AdminTab />}
         </div>
       </div>
             {/* Profile Modal */}

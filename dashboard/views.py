@@ -34,6 +34,7 @@ from .models import UserProfile
 from django.db import transaction
 from django.conf import settings
 from django.core.mail import send_mail
+from django.http import StreamingHttpResponse
 
 EMAIL_REGEX = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
 
@@ -91,6 +92,7 @@ class CustomAuthToken(ObtainAuthToken):
             'username': user.username,
             'role': 'MANAGER' if user.is_superuser else (profile.role if profile else 'ENUMERATOR'),
             'display_name': profile.display_name if profile else user.username,
+            'is_superuser': user.is_superuser,
         })
 
 # --- 2. REGISTRATION ---
@@ -104,9 +106,17 @@ def register_user(request):
     password = data.get('password', '').strip()
     role = data.get('role', 'ENUMERATOR')
     display_name = data.get('display_name', username)
+    mobile_number = str(data.get('mobile_number', '')).strip()
+    clean_mobile = mobile_number.replace(' ', '')
 
     if not username or not password or not email:
         return Response({'error': 'Username, email, and password are required.'}, status=400)
+
+    if not clean_mobile or not re.match(r'^[6-9]\d{9}$', clean_mobile):
+        return Response(
+            {'error': 'Enter a valid 10-digit Indian mobile number starting with 6-9.'},
+            status=400
+        )
 
     if not EMAIL_REGEX.match(email):
         return Response({'error': 'Please enter a valid email address.'}, status=400)
@@ -122,6 +132,7 @@ def register_user(request):
             profile, _ = UserProfile.objects.get_or_create(user=user)
             profile.role = role
             profile.display_name = display_name
+            profile.mobile_number = clean_mobile
             profile.is_approved = False  # Pending by default
             profile.save()
 
@@ -186,6 +197,7 @@ def user_profile(request):
             'email': user.email,
             'role': 'MANAGER' if user.is_superuser else (profile.role if profile else 'ENUMERATOR'),
             'display_name': profile.display_name if profile else user.username,
+            'mobile_number': profile.mobile_number if profile else '',
         })
 
     data = request.data
@@ -193,6 +205,7 @@ def user_profile(request):
     new_email = data.get('email', '').strip()
     new_password = data.get('password', '').strip()
     new_display_name = data.get('display_name', '').strip()
+    new_mobile = data.get('mobile_number', None)
 
     if new_username and new_username != user.username:
         if User.objects.filter(username=new_username).exclude(pk=user.pk).exists():
@@ -207,14 +220,25 @@ def user_profile(request):
     if new_password:
         user.set_password(new_password)
 
+    # Validate mobile BEFORE any save so an invalid value doesn't leave partial writes
+    if new_mobile is not None:
+        clean_mobile = str(new_mobile).replace(' ', '').strip()
+        if clean_mobile and not re.match(r'^[6-9]\d{9}$', clean_mobile):
+            return Response(
+                {'mobile_number': ['Enter a valid 10-digit Indian mobile number starting with 6-9.']},
+                status=400
+            )
+        new_mobile = clean_mobile
+
     user.save()
 
     if profile:
         if new_display_name:
             profile.display_name = new_display_name
+        if new_mobile is not None:
+            profile.mobile_number = new_mobile
         profile.save()
 
-    # Refresh token if password changed
     if new_password:
         Token.objects.filter(user=user).delete()
     token, _ = Token.objects.get_or_create(user=user)
@@ -226,18 +250,16 @@ def user_profile(request):
     })
 
 
-# --- 4. MANAGER: PENDING USER APPROVALS ---
-def _is_manager(user):
-    return user.is_superuser or (
-            hasattr(user, 'userprofile') and user.userprofile.role == 'MANAGER'
-    )
+# --- 4. Admin: PENDING USER APPROVALS ---
+def _is_admin(user):
+    return user.is_superuser
 
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def pending_users(request):
-    if not _is_manager(request.user):
-        return Response({'error': 'Manager access only.'}, status=403)
+    if not _is_admin(request.user):
+        return Response({'error': 'Admin access only.'}, status=403)
 
     pending = UserProfile.objects.filter(is_approved=False).select_related('user')
     data = [
@@ -473,6 +495,7 @@ FIELD_CHOICES = {
            "10": "priyashareindia", "11": "esther_india", "12": "sirishareindia", "13": "sujithshareindia",
            "14": "azeemuddin", "15": "ranjith123", "16": "sampath06", "17": "sai_ganesh", "18": "bharath13",
            "19": "other"},
+
     "x3": {"1": "Mohammed Nazeem", "2": "K. Murali Mohan", "3": "V. Kranthi Kumar", "4": "Other"},
     "a1": {"1": "Tier 1: Slaughter site (slaughterhouse, slaughterhouse-attached market, or any stall",
            "2": "Tier 2: Wholesale market or cluster (5+ vendors), or poultry shop doing",
@@ -1067,12 +1090,24 @@ def export_full_excel(request):
             col_letter = get_column_letter(col_idx)
             ws.column_dimensions[col_letter].width = 20
 
-        output = BytesIO()
-        wb.save(output)
-        output.seek(0)
+        def generate_excel_chunks():
+            output = BytesIO()
+            wb.save(output)
+            output.seek(0)
+            CHUNK_SIZE = 64 * 1024
+            try:
+                while True:
+                    chunk = output.read(CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                output.close()
 
-        response = HttpResponse(output.read(),
-                                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        response = StreamingHttpResponse(
+            generate_excel_chunks(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response
 
@@ -1212,6 +1247,8 @@ ENUMERATOR_CODES = {
     'azeemuddin': '14', 'ranjith123': '15', 'sampath06': '16',
     'sai_ganesh': '17', 'bharath13': '18', 'other': '19',
 }
+ENUMERATOR_CODES_INV = {v: k for k, v in ENUMERATOR_CODES.items()}
+ZONAL_OFFICER_CODES_INV = {v: k for k, v in ZONAL_OFFICER_CODES.items()}
 
 
 class KoboSubmissionListView(generics.ListAPIView):
@@ -1330,3 +1367,224 @@ def index(request):
         return FileResponse(open(index_file_path, 'rb'))
     else:
         raise Http404("React build not found.")
+
+@csrf_exempt
+@require_POST
+def redcap_trigger(request):
+    try:
+        record_id = request.POST.get('record') or request.POST.get('record_id') or ''
+        instrument = request.POST.get('instrument', '')
+        print(f"[REDCAP TRIGGER] record={record_id} instrument={instrument}")
+
+        if not record_id:
+            return JsonResponse({"status": "ignored", "reason": "no record_id"}, status=200)
+
+        redcap_url = getattr(settings, 'REDCAP_API_URL', 'https://ssrchappen.care/redcap/api/')
+        redcap_token = getattr(settings, 'REDCAP_API_TOKEN', '')
+        if not redcap_url or not redcap_token:
+            return JsonResponse({"status": "ignored", "reason": "no REDCap creds"}, status=200)
+
+        api_payload = {
+            'token': redcap_token,
+            'content': 'record',
+            'action': 'export',
+            'format': 'json',
+            'type': 'flat',
+            'rawOrLabel': 'raw',
+            'returnFormat': 'json',
+            'records[0]': record_id,
+        }
+        resp = requests.post(redcap_url, data=api_payload, timeout=30)
+        if resp.status_code != 200:
+            return JsonResponse({"status": "error", "reason": f"REDCap API {resp.status_code}"}, status=200)
+
+        records = resp.json()
+        if not records:
+            return JsonResponse({"status": "ignored", "reason": "record not found in REDCap"}, status=200)
+
+        rec = records[0]
+        x1  = str(rec.get('x1', '')).strip()
+        x2  = str(rec.get('x2', '')).strip()
+        x3  = str(rec.get('x3', '')).strip()
+        x10 = str(rec.get('x10', '')).strip()
+        x13 = str(rec.get('x13', '')).strip()
+
+        enumerator_name = ENUMERATOR_CODES_INV.get(x2, '')
+        supervisor_name = ZONAL_OFFICER_CODES_INV.get(x3, '')
+
+        enumerator_profile = None
+        if enumerator_name:
+            enumerator_profile = UserProfile.objects.filter(
+                role='ENUMERATOR', display_name=enumerator_name
+            ).select_related('user').first()
+
+        supervisor_profile = None
+        if supervisor_name:
+            supervisor_profile = UserProfile.objects.filter(
+                display_name=supervisor_name
+            ).select_related('user').first()
+
+        now_str = timezone.localtime(timezone.now()).strftime('%d-%m-%Y %H:%M:%S')
+        subject = "GHMC Wet Market Survey – Record Synced"
+        body = (
+            f"GHMC Wet Market Survey – Record Synced\n\n"
+            f"Record ID:      {record_id}\n"
+            f"Stall ID:       {x1}\n"
+            f"Shop Name:      {x10}\n"
+            f"Owner Mobile:   {x13}\n"
+            f"Enumerator:     {enumerator_name or 'N/A'}\n"
+            f"Supervisor:     {supervisor_name or 'N/A'}\n"
+            f"Synced At:      {now_str}\n"
+        )
+
+        email_recipients = set()
+        for prof in [enumerator_profile, supervisor_profile]:
+            if prof and prof.user.email and '@' in prof.user.email:
+                email_recipients.add(prof.user.email.strip())
+
+        if email_recipients:
+            send_email_async(subject, body, list(email_recipients))
+            print(f"[REDCAP TRIGGER] Notified {len(email_recipients)} email(s)")
+
+        return JsonResponse({"status": "ok", "record": record_id}, status=200)
+
+    except Exception as e:
+        print(f"[REDCAP TRIGGER] Error: {e}")
+        return JsonResponse({"status": "error", "reason": str(e)}, status=200)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def admin_users_list(request):
+    if not request.user.is_superuser:
+        return Response({'error': 'Admin access only.'}, status=403)
+
+    profiles = UserProfile.objects.select_related('user').all()
+    data = []
+    for p in profiles:
+        data.append({
+            'id': p.id,
+            'username': p.user.username,
+            'email': p.user.email,
+            'role': p.role,
+            'display_name': p.display_name,
+            'mobile_number': p.mobile_number,
+            'is_approved': p.is_approved,
+            'registered_at': p.user.date_joined.astimezone(timezone.utc).strftime('%d-%m-%Y %H:%M:%S IST'),
+        })
+    return Response(data)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def admin_create_admin(request):
+    if not request.user.is_superuser:
+        return Response({'error': 'Admin access only.'}, status=403)
+
+    data = request.data
+    username = data.get('username', '').strip()
+    email = data.get('email', '').strip()
+    password = data.get('password', '').strip()
+
+    if not username or not email or not password:
+        return Response({'error': 'Username, email, password required.'}, status=400)
+    if User.objects.filter(username=username).exists():
+        return Response({'error': 'Username exists.'}, status=400)
+
+    user = User.objects.create_user(username=username, email=email, password=password)
+    user.is_staff = True
+    user.is_superuser = True
+    user.save()
+
+    profile, _ = UserProfile.objects.get_or_create(user=user)
+    profile.role = 'MANAGER'
+    profile.display_name = data.get('display_name', username)
+    profile.is_approved = True
+    profile.mobile_number = data.get('mobile_number', '')
+    profile.save()
+
+    return Response({'status': 'created', 'username': username}, status=201)
+
+@api_view(['PUT', 'PATCH'])
+@permission_classes([IsAuthenticated])
+def admin_update_user(request, profile_id):
+    if not request.user.is_superuser:
+        return Response({'error': 'Admin access only.'}, status=403)
+
+    try:
+        profile = UserProfile.objects.select_related('user').get(pk=profile_id)
+    except UserProfile.DoesNotExist:
+        return Response({'error': 'User not found.'}, status=404)
+
+    data = request.data
+    user = profile.user
+
+    # Update username
+    new_username = str(data.get('username', '')).strip()
+    if new_username and new_username != user.username:
+        if User.objects.filter(username=new_username).exclude(pk=user.pk).exists():
+            return Response({'error': 'Username already taken.'}, status=400)
+        user.username = new_username
+
+    # Update email
+    new_email = str(data.get('email', '')).strip()
+    if new_email and new_email != user.email:
+        if not EMAIL_REGEX.match(new_email):
+            return Response({'error': 'Please enter a valid email address.'}, status=400)
+        user.email = new_email
+
+    # Update password if provided
+    new_password = str(data.get('password', '')).strip()
+    if new_password:
+        user.set_password(new_password)
+
+    # Update is_active / is_superuser flags if provided
+    if 'is_approved' in data:
+        profile.is_approved = bool(data.get('is_approved'))
+    if 'is_superuser' in data:
+        user.is_superuser = bool(data.get('is_superuser'))
+        user.is_staff = bool(data.get('is_superuser'))
+
+    user.save()
+
+    # Update profile fields
+    new_display_name = str(data.get('display_name', '')).strip()
+    if new_display_name:
+        profile.display_name = new_display_name
+
+    if 'role' in data and data.get('role'):
+        profile.role = data.get('role')
+
+    if 'mobile_number' in data:
+        clean_mobile = str(data.get('mobile_number', '')).replace(' ', '').strip()
+        if clean_mobile and not re.match(r'^[6-9]\d{9}$', clean_mobile):
+            return Response(
+                {'error': 'Enter a valid 10-digit Indian mobile number starting with 6-9.'},
+                status=400
+            )
+        profile.mobile_number = clean_mobile
+
+    profile.save()
+
+    return Response({'status': 'updated', 'id': profile.id, 'message': 'User updated successfully.'})
+
+
+@api_view(['DELETE'])
+@permission_classes([IsAuthenticated])
+def admin_delete_user(request, profile_id):
+    if not request.user.is_superuser:
+        return Response({'error': 'Admin access only.'}, status=403)
+
+    try:
+        profile = UserProfile.objects.select_related('user').get(pk=profile_id)
+    except UserProfile.DoesNotExist:
+        return Response({'error': 'User not found.'}, status=404)
+
+    # Prevent deleting yourself
+    if profile.user == request.user:
+        return Response({'error': 'You cannot delete your own account.'}, status=400)
+
+    username = profile.user.username
+    profile.user.delete()  # cascades to profile
+
+    return Response({'status': 'deleted', 'username': username, 'message': f'User {username} deleted successfully.'})

@@ -7,6 +7,7 @@ function ProfileModal({ onClose }) {
   const [username, setUsername] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [mobileNumber, setMobileNumber] = useState('');
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState('');
@@ -27,6 +28,7 @@ function ProfileModal({ onClose }) {
         setEmail(res.data.email || '');
         setDisplayName(res.data.display_name || '');
         setRole(res.data.role || '');
+        setMobileNumber(res.data.mobile_number || '');
         setLoading(false);
       })
       .catch(() => {
@@ -41,9 +43,20 @@ function ProfileModal({ onClose }) {
     if (password && password !== confirmPassword) {
       setError('Passwords do not match.'); return;
     }
+    const cleanMobile = mobileNumber.replace(/\s+/g, '');
+
+    if (cleanMobile && !/^[6-9]\d{9}$/.test(cleanMobile)) {
+      setError('Enter a valid 10-digit Indian mobile number (starting with 6-9, no spaces).');
+      return;
+    }
     setSaving(true);
     try {
-      const payload = { username, email, display_name: displayName };
+        const payload = {
+        username,
+        email,
+        display_name: displayName,
+        mobile_number: cleanMobile,
+      };
       if (password) payload.password = password;
 
       const res = await axios.patch('/api/auth/profile/', payload, authConfig);
@@ -84,7 +97,17 @@ function ProfileModal({ onClose }) {
               <label style={{ fontSize: '12px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '4px' }}>Display Name</label>
               <input type="text" value={displayName} onChange={e => setDisplayName(e.target.value)} style={{ width: '100%', padding: '10px', borderRadius: '6px', border: `1px solid ${theme.border}`, fontSize: '14px' }} />
             </div>
-                                    <div>
+            <div>
+              <label style={{ fontSize: '12px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '4px' }}>Mobile Number</label>
+              <input
+                type="tel"
+                value={mobileNumber}
+                onChange={e => setMobileNumber(e.target.value)}
+                placeholder="e.g., +91XXXXXXXXXX"
+                style={{ width: '100%', padding: '10px', borderRadius: '6px', border: `1px solid ${theme.border}`, fontSize: '14px' }}
+              />
+            </div>
+            <div>
               <label style={{ fontSize: '12px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '4px' }}>New Password (leave blank)</label>
               <div style={{ position: 'relative' }}>
                 <input

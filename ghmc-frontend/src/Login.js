@@ -23,11 +23,14 @@ const MANAGERS = [
   "Other",
 ];
 
+const MOBILE_REGEX = /^[6-9]\d{9}$/;
+
 function Login({ onLoginSuccess }) {
   const [mode, setMode] = useState('login');       // 'login' | 'register'
   const [username, setUsername] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState('');
+  const [mobileNumber, setMobileNumber] = useState('');
   const [password, setPassword] = useState('');
 
   // Registration States
@@ -39,7 +42,7 @@ function Login({ onLoginSuccess }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-    const handleLogin = async (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
     setLoading(true); setError(''); setMsg('');
     try {
@@ -48,10 +51,10 @@ function Login({ onLoginSuccess }) {
       localStorage.setItem('authToken', res.data.token);
       localStorage.setItem('userRole', res.data.role || 'ENUMERATOR');
       localStorage.setItem('displayName', res.data.display_name || username);
+      localStorage.setItem('isSuperuser', res.data.is_superuser ? 'true' : 'false');
 
       onLoginSuccess();
     } catch (err) {
-      // Log the full error so we can see exactly what Django sent back in the console
       console.log("Login Error Response:", err.response?.data);
 
       if (err.response?.status === 403 || err.response?.data?.error === 'Pending Approval') {
@@ -66,11 +69,19 @@ function Login({ onLoginSuccess }) {
     e.preventDefault();
     setLoading(true); setError(''); setMsg('');
 
+    // Strict Indian mobile validation (10 digits, starts 6-9, no spaces)
+    const cleanMobile = mobileNumber.replace(/\D/g, '');
+    if (!MOBILE_REGEX.test(cleanMobile)) {
+      setError('Enter a valid 10-digit Indian mobile number starting with 6-9 (no spaces).');
+      setLoading(false);
+      return;
+    }
+
     // Determine the final display name based on role and dropdown
     let finalDisplayName = username;
-        if (['MANAGER', 'SUPERVISOR', 'ENUMERATOR'].includes(role)) {
-          finalDisplayName = displayName === 'Other' ? otherName : displayName;
-        }
+    if (['MANAGER', 'SUPERVISOR', 'ENUMERATOR'].includes(role)) {
+      finalDisplayName = displayName === 'Other' ? otherName : displayName;
+    }
 
     if (['MANAGER', 'SUPERVISOR', 'ENUMERATOR'].includes(role) && !finalDisplayName) {
       setError('Please select or enter your name.');
@@ -85,10 +96,12 @@ function Login({ onLoginSuccess }) {
         password,
         role,
         display_name: finalDisplayName,
+        mobile_number: cleanMobile,
       });
       setMsg('Registered! Wait for admin approval, then log in.');
       setMode('login');
       setPassword('');
+      setMobileNumber('');
     } catch (err) {
       setError(err.response?.data?.error || 'Registration failed.');
     } finally { setLoading(false); }
@@ -96,7 +109,7 @@ function Login({ onLoginSuccess }) {
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#0f172a' }}>
-      <div style={{ backgroundColor: 'white', padding: '40px', borderRadius: '12px', width: '100%', maxWidth: '420px' }}>
+      <div style={{ backgroundColor: 'white', padding: '20px 24px', borderRadius: '12px', width: '100%', maxWidth: '420px' }}>
         <div style={{ textAlign: 'center', marginBottom: '20px' }}>
           <img src={logoPwa} alt="logo" style={{ height: '60px' }} />
           <h2 style={{ margin: '10px 0 0', color: '#0f172a' }}>
@@ -121,6 +134,22 @@ function Login({ onLoginSuccess }) {
               <label>Email
                 <input type="email" value={email} onChange={e => setEmail(e.target.value)} required
                        style={{ width: '100%', padding: '10px', marginTop: '4px', borderRadius: '6px', border: '1px solid #cbd5e1' }} />
+              </label>
+
+              {/* Mobile Number (10 digits, starts 6-9, digits only) */}
+              <label>Mobile Number
+                <input
+                  type="tel"
+                  value={mobileNumber}
+                  onChange={e => setMobileNumber(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  required
+                  placeholder="10-digit number (starts with 6-9)"
+                  maxLength={10}
+                  inputMode="numeric"
+                  pattern="[6-9][0-9]{9}"
+                  title="10-digit Indian mobile number starting with 6-9"
+                  style={{ width: '100%', padding: '10px', marginTop: '4px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                />
               </label>
 
               <label>Role
@@ -159,7 +188,7 @@ function Login({ onLoginSuccess }) {
             </>
           )}
 
-                             <label>Password
+          <label>Password
             <div style={{ position: 'relative', marginTop: '4px' }}>
               <input
                 type={showPassword ? 'text' : 'password'}

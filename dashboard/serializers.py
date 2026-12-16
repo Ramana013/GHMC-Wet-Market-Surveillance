@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import KoboSubmission, TargetShop
+from .models import KoboSubmission, TargetShop, UserProfile
 
 class KoboSubmissionSerializer(serializers.ModelSerializer):
     # Translate Enumerator ID to Name
@@ -39,3 +39,11 @@ class TargetShopSerializer(serializers.ModelSerializer):
     class Meta:
         model = TargetShop
         fields = '__all__'
+
+class UserProfileSerializer(serializers.ModelSerializer):
+    mobile_number = serializers.CharField(required=False, allow_blank=True)
+
+    class Meta:
+        model = UserProfile
+        fields = ['role', 'display_name', 'mobile_number', 'is_approved']
+        read_only_fields = ['role', 'is_approved']
