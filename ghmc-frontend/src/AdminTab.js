@@ -8,6 +8,7 @@ const theme = {
 };
 
 const ROLE_GROUPS = [
+  { key: 'ADMINS', label: 'Admins' },
   { key: 'MANAGER', label: 'Managers' },
   { key: 'SUPERVISOR', label: 'Supervisors (Zonal Officers)' },
   { key: 'ENUMERATOR', label: 'Enumerators' },
@@ -144,9 +145,14 @@ const handleDeleteUser = async () => {
     }
   };
 
-  const grouped = ROLE_GROUPS.map(g => ({
+    const grouped = ROLE_GROUPS.map(g => ({
     ...g,
-    users: users.filter(u => u.role === g.key),
+    users: users.filter(u => {
+      if (g.key === 'ADMINS') {
+        return u.is_superuser === true;
+      }
+      return u.role === g.key && !u.is_superuser;
+    }),
   }));
 
   if (loading) return <div style={{ padding: '20px', color: theme.textMuted }}>Loading admin data...</div>;

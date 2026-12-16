@@ -2,10 +2,11 @@ import os
 import requests
 from django.core.management.base import BaseCommand
 from django.conf import settings
+from dashboard.models import KoboSubmission
 
 
 class Command(BaseCommand):
-    help = 'Downloads Kobo images using hardcoded Kobo API credentials and renames them to respective REDCap Record IDs'
+    help = 'Downloads Kobo images and renames them to REDCap Record IDs'
 
     def handle(self, *args, **kwargs):
         base_dir = os.path.join(settings.BASE_DIR, 'media')
@@ -54,9 +55,9 @@ class Command(BaseCommand):
         kobo_to_redcap = dict(zip(kobo_x1_ids, redcap_ids))
         target_x1_set = set(kobo_x1_ids)
 
-        # 🔥 4. Hardcoded Kobo API credentials from screenshot
+        # 🔥 4. Hardcoded Kobo API credentials (corrected UID from URL)
         kobo_token = "490e1541a2696c836d8a6a5c68aee756ad7a3e20"
-        kobo_uid = "aQRLoeLb7KziKuub26mtmu"
+        kobo_uid = "aQRLoeLb7KzfKuub26mtmu"
         kobo_url = "https://kf.kobotoolbox.org"
 
         api_url = f"{kobo_url}/api/v2/assets/{kobo_uid}/data/"
