@@ -23,6 +23,7 @@ function AdminTab() {
   const [error, setError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteErr, setDeleteErr] = useState('');
+  const [showEditPassword, setShowEditPassword] = useState(false);
 
   // Modals / states
   const [viewUser, setViewUser] = useState(null);
@@ -372,10 +373,22 @@ const handleDeleteUser = async () => {
                 </select>
               </label>
               <label style={{ fontSize: '12px', fontWeight: 'bold', color: theme.textMuted }}>
-                New Password (leave blank to keep current)
-                <input type="password" value={editForm.password} onChange={e => setEditForm({ ...editForm, password: e.target.value })}
-                       style={{ width: '100%', padding: '8px', borderRadius: '6px', border: `1px solid ${theme.border}`, marginTop: '4px', fontSize: '13px', boxSizing: 'border-box' }} />
-              </label>
+                  New Password (leave blank to keep current)
+                  <div style={{ position: 'relative', marginTop: '4px' }}>
+                    <input
+                      type={showEditPassword ? 'text' : 'password'}
+                      value={editForm.password}
+                      onChange={e => setEditForm({ ...editForm, password: e.target.value })}
+                      style={{ width: '100%', padding: '8px 36px 8px 8px', borderRadius: '6px', border: `1px solid ${theme.border}`, fontSize: '13px', boxSizing: 'border-box' }}
+                    />
+                    <span
+                      onClick={() => setShowEditPassword(!showEditPassword)}
+                      style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', cursor: 'pointer', color: '#64748b', fontSize: '15px', userSelect: 'none' }}
+                    >
+                      {showEditPassword ? '🙈' : '👁️'}
+                    </span>
+                  </div>
+                </label>
               <div style={{ display: 'flex', gap: '16px', fontSize: '13px', alignItems: 'center' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <input type="checkbox" checked={editForm.is_approved} onChange={e => setEditForm({ ...editForm, is_approved: e.target.checked })} />

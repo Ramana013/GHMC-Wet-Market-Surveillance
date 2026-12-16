@@ -278,8 +278,8 @@ def pending_users(request):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def approve_user(request, profile_id):
-    if not _is_manager(request.user):
-        return Response({'error': 'Manager access only.'}, status=403)
+    if not _is_admin(request.user):
+        return Response({'error': 'Admin access only.'}, status=403)
     try:
         p = UserProfile.objects.select_related('user').get(pk=profile_id)
     except UserProfile.DoesNotExist:
@@ -309,8 +309,8 @@ def approve_user(request, profile_id):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def reject_user(request, profile_id):
-    if not _is_manager(request.user):
-        return Response({'error': 'Manager access only.'}, status=403)
+    if not _is_admin(request.user):
+        return Response({'error': 'Admin access only.'}, status=403)
     try:
         p = UserProfile.objects.select_related('user').get(pk=profile_id)
     except UserProfile.DoesNotExist:
@@ -1459,9 +1459,10 @@ def admin_users_list(request):
     if not request.user.is_superuser:
         return Response({'error': 'Admin access only.'}, status=403)
 
-    profiles = UserProfile.objects.select_related('user').all()
+    profiles = UserProfile.objects.select_related('user').all().order_by('role', 'display_name')
     data = []
     for p in profiles:
+        ist_time = timezone.localtime(p.user.date_joined).strftime('%d-%m-%Y %H:%M:%S IST')
         data.append({
             'id': p.id,
             'username': p.user.username,
@@ -1470,10 +1471,10 @@ def admin_users_list(request):
             'display_name': p.display_name,
             'mobile_number': p.mobile_number,
             'is_approved': p.is_approved,
-            'registered_at': p.user.date_joined.astimezone(timezone.utc).strftime('%d-%m-%Y %H:%M:%S IST'),
+            'is_superuser': p.user.is_superuser,
+            'registered_at': ist_time,
         })
     return Response(data)
-
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
@@ -1482,28 +1483,60 @@ def admin_create_admin(request):
         return Response({'error': 'Admin access only.'}, status=403)
 
     data = request.data
-    username = data.get('username', '').strip()
-    email = data.get('email', '').strip()
-    password = data.get('password', '').strip()
+    username = str(data.get('username', '')).strip()
+    email = str(data.get('email', '')).strip()
+    password = str(data.get('password', '')).strip()
 
-    if not username or not email or not password:
-        return Response({'error': 'Username, email, password required.'}, status=400)
-    if User.objects.filter(username=username).exists():
-        return Response({'error': 'Username exists.'}, status=400)
+    if not username or not password:
+        return Response({'error': 'Username and password are required.'}, status=400)
 
-    user = User.objects.create_user(username=username, email=email, password=password)
-    user.is_staff = True
-    user.is_superuser = True
-    user.save()
+    existing = User.objects.filter(username=username).first()
 
-    profile, _ = UserProfile.objects.get_or_create(user=user)
-    profile.role = 'MANAGER'
-    profile.display_name = data.get('display_name', username)
-    profile.is_approved = True
-    profile.mobile_number = data.get('mobile_number', '')
-    profile.save()
+    if existing:
+        # Promote existing user to superuser
+        existing.set_password(password)
+        existing.is_staff = True
+        existing.is_superuser = True
+        existing.is_active = True
+        if email and not existing.email:
+            existing.email = email
+        existing.save()
 
-    return Response({'status': 'created', 'username': username}, status=201)
+        profile, _ = UserProfile.objects.get_or_create(user=existing)
+        profile.is_approved = True
+        profile.save()
+
+        return Response({
+            'status': 'promoted',
+            'username': username,
+            'message': f'Existing user {username} promoted to admin.'
+        }, status=200)
+
+    # Create a brand new admin
+    if not email or not EMAIL_REGEX.match(email):
+        return Response({'error': 'Please enter a valid email address.'}, status=400)
+
+    try:
+        with transaction.atomic():
+            user = User.objects.create_user(username=username, email=email, password=password)
+            user.is_staff = True
+            user.is_superuser = True
+            user.save()
+
+            profile, _ = UserProfile.objects.get_or_create(user=user)
+            profile.role = 'MANAGER'
+            profile.display_name = data.get('display_name', username)
+            profile.mobile_number = data.get('mobile_number', '')
+            profile.is_approved = True
+            profile.save()
+
+        return Response({
+            'status': 'created',
+            'username': username,
+            'message': f'Admin {username} created successfully.'
+        }, status=201)
+    except Exception as e:
+        return Response({'error': str(e)}, status=500)
 
 @api_view(['PUT', 'PATCH'])
 @permission_classes([IsAuthenticated])
@@ -1541,9 +1574,14 @@ def admin_update_user(request, profile_id):
     # Update is_active / is_superuser flags if provided
     if 'is_approved' in data:
         profile.is_approved = bool(data.get('is_approved'))
+    if 'is_approved' in data:
+        profile.is_approved = bool(data.get('is_approved'))
     if 'is_superuser' in data:
-        user.is_superuser = bool(data.get('is_superuser'))
-        user.is_staff = bool(data.get('is_superuser'))
+        val = data.get('is_superuser')
+        is_su = val if isinstance(val, bool) else str(val).lower() == 'true'
+        user.is_superuser = is_su
+        user.is_staff = is_su
+        user.is_active = True
 
     user.save()
 

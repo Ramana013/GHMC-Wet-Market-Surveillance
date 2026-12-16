@@ -2,11 +2,10 @@ import os
 import requests
 from django.core.management.base import BaseCommand
 from django.conf import settings
-from dashboard.models import KoboSubmission
 
 
 class Command(BaseCommand):
-    help = 'Downloads Kobo images and renames them to REDCap Record IDs'
+    help = 'Downloads Kobo images using hardcoded Kobo API credentials and renames them to respective REDCap Record IDs'
 
     def handle(self, *args, **kwargs):
         base_dir = os.path.join(settings.BASE_DIR, 'media')
@@ -53,42 +52,61 @@ class Command(BaseCommand):
 
         # 🔥 3. Create the mapping dictionary: { "GHMC-WM-2731744": "1", ... }
         kobo_to_redcap = dict(zip(kobo_x1_ids, redcap_ids))
+        target_x1_set = set(kobo_x1_ids)
 
-        submissions = KoboSubmission.objects.exclude(raw_data__isnull=True)
+        # 🔥 4. Hardcoded Kobo API credentials from screenshot
+        kobo_token = "490e1541a2696c836d8a6a5c68aee756ad7a3e20"
+        kobo_uid = "aQRLoeLb7KziKuub26mtmu"
+        kobo_url = "https://kf.kobotoolbox.org"
+
+        api_url = f"{kobo_url}/api/v2/assets/{kobo_uid}/data/"
+        headers = {"Authorization": f"Token {kobo_token}"}
+
+        submissions = []
+        next_url = api_url
+        while next_url:
+            resp = requests.get(next_url, headers=headers, timeout=60)
+            if resp.status_code != 200:
+                self.stdout.write(self.style.ERROR(f"Kobo API error {resp.status_code}: {resp.text[:300]}"))
+                return
+            payload = resp.json()
+            submissions.extend(payload.get('results', []))
+            next_url = payload.get('next')
+
+        self.stdout.write(f"Total Kobo submissions fetched: {len(submissions)}")
         download_count = 0
 
         for sub in submissions:
-            # Kobo might store the key as 'X1' or 'x1'. Let's check both.
-            kobo_id_val = sub.raw_data.get('X1') or sub.raw_data.get('x1')
+            # Check Kobo keys (X1 / x1)
+            kobo_id_val = sub.get('X1') or sub.get('x1')
+            if isinstance(kobo_id_val, list) and kobo_id_val:
+                kobo_id_val = kobo_id_val[0]
 
             if not kobo_id_val:
-                self.stdout.write(self.style.WARNING(f"Skipping submission {sub.id}: No X1 field found."))
                 continue
 
-            # Clean up the string just in case there are trailing spaces
             kobo_id_val = str(kobo_id_val).strip()
-
-            # Look up the REDCap ID from our dictionary
-            redcap_id = kobo_to_redcap.get(kobo_id_val)
-
-            if not redcap_id:
-                self.stdout.write(
-                    self.style.WARNING(f"Skipping submission {sub.id}: X1 ID '{kobo_id_val}' not found in mapping."))
+            if kobo_id_val not in target_x1_set:
                 continue
 
-            attachments = sub.raw_data.get('_attachments', [])
+            redcap_id = kobo_to_redcap.get(kobo_id_val)
+            if not redcap_id:
+                continue
+
+            attachments = sub.get('_attachments', [])
 
             for att in attachments:
-                q_xpath = att.get('question_xpath', '').lower()
-                download_url = att.get('download_url')
+                q_xpath = (att.get('question_xpath') or '').lower()
+                download_url = att.get('download_url') or att.get('url')
                 filename = att.get('filename')
 
                 if not download_url or not filename:
                     continue
 
-                # Keep the original extension (.jpg, .png, etc.)
-                file_ext = os.path.splitext(os.path.basename(filename))[1]
-                # Name the file using the REDCap ID (e.g., "1.jpg")
+                if download_url.startswith('/'):
+                    download_url = f"{kobo_url}{download_url}"
+
+                file_ext = os.path.splitext(os.path.basename(filename))[1] or '.jpg'
                 new_filename = f"{redcap_id}{file_ext}"
 
                 target_path = None
@@ -100,7 +118,10 @@ class Command(BaseCommand):
                 if target_path and not os.path.exists(target_path):
                     self.stdout.write(f"Downloading {new_filename} (Kobo ID: {kobo_id_val})...")
                     try:
-                        response = requests.get(download_url, stream=True, timeout=15)
+                        response = requests.get(download_url, headers=headers, stream=True, timeout=30)
+                        if response.status_code != 200:
+                            response = requests.get(download_url, stream=True, timeout=30)
+
                         if response.status_code == 200:
                             with open(target_path, 'wb') as f:
                                 for chunk in response.iter_content(chunk_size=8192):
