@@ -802,141 +802,171 @@ def ray_casting(lon, lat, poly_coords):
 
 
 
+def _send_brevo_sync(subject, message, recipient_list):
+    """Send email synchronously via Brevo (no thread)."""
+    api_key = os.environ.get('BREVO_API_KEY', '')
+    sender_email = os.environ.get('BREVO_SENDER_EMAIL', 'projectsoham2026@gmail.com')
+    sender_name = os.environ.get('BREVO_SENDER_NAME', 'GHMC Dashboard')
+    if not api_key or not recipient_list:
+        print("[EMAIL] Missing BREVO_API_KEY or recipients")
+        return
+    url = "https://api.brevo.com/v3/smtp/email"
+    headers = {
+        "accept": "application/json",
+        "content-type": "application/json",
+        "api-key": api_key,
+    }
+    for recipient in recipient_list:
+        try:
+            res = requests.post(
+                url,
+                json={
+                    "sender": {"name": sender_name, "email": sender_email},
+                    "to": [{"email": recipient}],
+                    "subject": subject,
+                    "textContent": message,
+                },
+                headers=headers,
+                timeout=10,
+            )
+            print(f"[EMAIL] Brevo response {res.status_code}: {res.text[:200]}")
+        except Exception as e:
+            print(f"[EMAIL] Brevo request failed: {e}")
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def send_sync_notifications(request):
-    # Optional: restrict to Admin/Manager or allow anyone
-    if not request.user.is_superuser and getattr(getattr(request.user, 'userprofile', None), 'role', '') != 'MANAGER':
-        return Response({'error': 'Manager or Admin access only.'}, status=403)
+    try:
+        # Permission check
+        if not request.user.is_superuser and getattr(
+            getattr(request.user, 'userprofile', None), 'role', ''
+        ) != 'MANAGER':
+            return Response({'error': 'Manager or Admin access only.'}, status=403)
 
-    # Process in small batches per request to avoid OOM/timeouts
-    BATCH_SIZE = 25
-    unnotified = KoboSubmission.objects.filter(notified=False).order_by('id')[:BATCH_SIZE]
-    sent_count = 0
-    skipped_count = 0
-
-    # Load geojson once for zone/circle/ward resolution
-    geojson_paths = [
-        os.path.join(settings.BASE_DIR, 'media', 'ghmc-wards.geojson'),
-        os.path.join(settings.BASE_DIR, 'ghmc-wards.geojson'),
-        os.path.join(settings.BASE_DIR, 'ghmc-frontend', 'public', 'ghmc-wards.geojson'),
-    ]
-    wards_data = None
-    for path in geojson_paths:
-        if os.path.exists(path):
-            with open(path, 'r', encoding='utf-8') as f:
-                wards_data = json.load(f)
-            break
-
-    total_targets = TargetShop.objects.all()
-    all_targets = list(total_targets)
-
-    for sub in unnotified:
-        x2 = str(sub.enumerator_id or '').strip()
-        x3 = str(sub.zonal_officer or '').strip()
-        enumerator_name = ENUMERATOR_CODES_INV.get(x2, '')
-        supervisor_name = ZONAL_OFFICER_CODES_INV.get(x3, '')
-
-        # Resolve Zone / Circle / Ward
-        zone, ward, circle = "N/A", "N/A", "N/A"
-        raw = sub.raw_data or {}
-        try:
-            lat = sub.latitude or (float(raw.get('x18_latitude')) if raw.get('x18_latitude') else None)
-            lon = sub.longitude or (float(raw.get('x18_longitude')) if raw.get('x18_longitude') else None)
-            if lat and lon and wards_data:
-                z, w, c = get_admin_details_py(lat, lon, wards_data)
-                if z and z != "N/A":
-                    zone, ward, circle = z, w, c
-            if zone == "N/A":
-                z = raw.get('x6') or raw.get('X6')
-                w = raw.get('x8') or raw.get('X8')
-                c = raw.get('x7') or raw.get('X7')
-                if z or w or c:
-                    zone, ward, circle = z or "N/A", w or "N/A", c or "N/A"
-            if zone == "N/A" and sub.shop_name:
-                s_name = sub.shop_name.lower().strip()
-                for t in all_targets:
-                    t_name = (t.shop_name or "").lower().strip()
-                    if t_name and s_name and (t_name in s_name or s_name in t_name):
-                        zone = t.zone or "N/A"
-                        circle = t.circle or "N/A"
-                        ward = t.ward_name or t.ward_no or "N/A"
-                        break
-            if zone == "Airport":
-                zone = "Shamshabad"
-        except Exception:
-            pass
-
-        enumerator_profile = UserProfile.objects.filter(
-            display_name__iexact=enumerator_name
-        ).select_related('user').first() if enumerator_name else None
-
-        supervisor_profile = UserProfile.objects.filter(
-            display_name__iexact=supervisor_name
-        ).select_related('user').first() if supervisor_name else None
-
-        email_recipients = set()
-        for prof in [enumerator_profile, supervisor_profile]:
-            if prof and prof.user.email and '@' in prof.user.email:
-                email_recipients.add(prof.user.email.strip())
-
-        if not email_recipients:
-            skipped_count += 1
-            # mark as notified so we don't keep re-checking forever
-            sub.notified = True
-            sub.save(update_fields=['notified'])
-            continue
-
-        if sub.submission_time:
-            synced_at_str = timezone.localtime(sub.submission_time).strftime('%d-%m-%Y %H:%M:%S')
-        else:
-            synced_at_str = "N/A"
-
-        subject = f"GHMC Wet Market Survey – Record Synced – {enumerator_name or 'N/A'}"
-        body = (
-            f"GHMC Wet Market Survey – Record Synced\n\n"
-            f"Record ID:      {sub.kobo_id}\n"
-            f"Stall ID:       {sub.stall_id or 'N/A'}\n"
-            f"Shop Name:      {sub.shop_name or 'N/A'}\n"
-            f"Owner Mobile:   {sub.owner_mobile or 'N/A'}\n"
-            f"Enumerator:     {enumerator_name or 'N/A'}\n"
-            f"Supervisor:     {supervisor_name or 'N/A'}\n"
-            f"Zone:           {zone}\n"
-            f"Circle:         {circle}\n"
-            f"Ward:           {ward}\n"
-            f"Synced At:      {synced_at_str}\n"
+        BATCH_SIZE = 25
+        unnotified = list(
+            KoboSubmission.objects.filter(notified=False).order_by('id')[:BATCH_SIZE]
         )
 
-        # Send sequentially (no threads) to avoid OOM on Render
-        def _send_brevo_sync(subject, message, recipient_list):
-            api_key = os.environ.get('BREVO_API_KEY', '')
-            sender_email = os.environ.get('BREVO_SENDER_EMAIL', 'projectsoham2026@gmail.com')
-            sender_name = os.environ.get('BREVO_SENDER_NAME', 'GHMC Dashboard')
-            if not api_key or not recipient_list:
-                print("[EMAIL] Missing BREVO_API_KEY or recipients")
-                return
-            url = "https://api.brevo.com/v3/smtp/email"
-            headers = {
-                "accept": "application/json",
-                "content-type": "application/json",
-                "api-key": api_key,
-            }
-            for recipient in recipient_list:
-                try:
-                    res = requests.post(
-                        url,
-                        json={
-                            "sender": {"name": sender_name, "email": sender_email},
-                            "to": [{"email": recipient}],
-                            "subject": subject,
-                            "textContent": message,
-                        },
-                        headers=headers,
-                        timeout=10,
-                    )
-                    print(f"[EMAIL] Brevo response {res.status_code}: {res.text[:200]}")
-                except Exception as e:
-                    print(f"[EMAIL] Brevo request failed: {e}")
+        sent_count = 0
+        skipped_count = 0
+
+        # Load geojson once
+        geojson_paths = [
+            os.path.join(settings.BASE_DIR, 'media', 'ghmc-wards.geojson'),
+            os.path.join(settings.BASE_DIR, 'ghmc-wards.geojson'),
+            os.path.join(settings.BASE_DIR, 'ghmc-frontend', 'public', 'ghmc-wards.geojson'),
+        ]
+        wards_data = None
+        for path in geojson_paths:
+            if os.path.exists(path):
+                with open(path, 'r', encoding='utf-8') as f:
+                    wards_data = json.load(f)
+                break
+
+        all_targets = list(TargetShop.objects.all())
+
+        for sub in unnotified:
+            x2 = str(sub.enumerator_id or '').strip()
+            x3 = str(sub.zonal_officer or '').strip()
+            enumerator_name = ENUMERATOR_CODES_INV.get(x2, '')
+            supervisor_name = ZONAL_OFFICER_CODES_INV.get(x3, '')
+
+            # Resolve zone/ward/circle
+            zone, ward, circle = "N/A", "N/A", "N/A"
+            raw = sub.raw_data or {}
+            try:
+                lat = sub.latitude or (float(raw.get('x18_latitude')) if raw.get('x18_latitude') else None)
+                lon = sub.longitude or (float(raw.get('x18_longitude')) if raw.get('x18_longitude') else None)
+                if lat and lon and wards_data:
+                    z, w, c = get_admin_details_py(lat, lon, wards_data)
+                    if z and z != "N/A":
+                        zone, ward, circle = z, w, c
+                if zone == "N/A":
+                    z = raw.get('x6') or raw.get('X6')
+                    w = raw.get('x8') or raw.get('X8')
+                    c = raw.get('x7') or raw.get('X7')
+                    if z or w or c:
+                        zone, ward, circle = z or "N/A", w or "N/A", c or "N/A"
+                if zone == "N/A" and sub.shop_name:
+                    s_name = sub.shop_name.lower().strip()
+                    for t in all_targets:
+                        t_name = (t.shop_name or "").lower().strip()
+                        if t_name and s_name and (t_name in s_name or s_name in t_name):
+                            zone = t.zone or "N/A"
+                            circle = t.circle or "N/A"
+                            ward = t.ward_name or t.ward_no or "N/A"
+                            break
+                if zone == "Airport":
+                    zone = "Shamshabad"
+            except Exception:
+                pass
+
+            enumerator_profile = (
+                UserProfile.objects.filter(display_name__iexact=enumerator_name)
+                .select_related('user').first()
+                if enumerator_name else None
+            )
+            supervisor_profile = (
+                UserProfile.objects.filter(display_name__iexact=supervisor_name)
+                .select_related('user').first()
+                if supervisor_name else None
+            )
+
+            email_recipients = set()
+            for prof in [enumerator_profile, supervisor_profile]:
+                if prof and prof.user.email and '@' in prof.user.email:
+                    email_recipients.add(prof.user.email.strip())
+
+            if not email_recipients:
+                skipped_count += 1
+                sub.notified = True
+                sub.save(update_fields=['notified'])
+                continue
+
+            if sub.submission_time:
+                synced_at_str = timezone.localtime(sub.submission_time).strftime('%d-%m-%Y %H:%M:%S')
+            else:
+                synced_at_str = "N/A"
+
+            subject = f"GHMC Wet Market Survey – Record Synced – {enumerator_name or 'N/A'}"
+            body = (
+                f"GHMC Wet Market Survey – Record Synced\n\n"
+                f"Record ID:      {sub.kobo_id}\n"
+                f"Stall ID:       {sub.stall_id or 'N/A'}\n"
+                f"Shop Name:      {sub.shop_name or 'N/A'}\n"
+                f"Owner Mobile:   {sub.owner_mobile or 'N/A'}\n"
+                f"Enumerator:     {enumerator_name or 'N/A'}\n"
+                f"Supervisor:     {supervisor_name or 'N/A'}\n"
+                f"Zone:           {zone}\n"
+                f"Circle:         {circle}\n"
+                f"Ward:           {ward}\n"
+                f"Synced At:      {synced_at_str}\n"
+            )
+
+            _send_brevo_sync(subject, body, list(email_recipients))
+            sub.notified = True
+            sub.save(update_fields=['notified'])
+            sent_count += 1
+
+        remaining = KoboSubmission.objects.filter(notified=False).count()
+
+        return Response({
+            'status': 'success',
+            'emails_sent_for_records': sent_count,
+            'skipped_no_email': skipped_count,
+            'remaining': remaining,
+            'batch_size': BATCH_SIZE,
+        }, status=200)
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return Response({
+            'status': 'error',
+            'error': str(e),
+        }, status=500)
 
 
 def get_admin_details_py(lat, lon, wards_data):
