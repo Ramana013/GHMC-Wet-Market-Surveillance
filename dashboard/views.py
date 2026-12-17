@@ -1596,7 +1596,7 @@ def redcap_trigger(request):
         x10 = str(rec.get('x10', '')).strip()
         x13 = str(rec.get('x13', '')).strip()
 
-        # --- Resolve Zone / Circle / Ward (same logic as dashboard) ---
+        # Resolve zone/ward/circle
         zone, ward, circle = "N/A", "N/A", "N/A"
         try:
             lat_str = rec.get('x18_latitude')
@@ -1621,7 +1621,6 @@ def redcap_trigger(request):
                     if z and z != "N/A":
                         zone, ward, circle = z, w, c
 
-            # Fallback to REDCap x6/x7/x8 fields
             if zone == "N/A":
                 z = rec.get('x6') or rec.get('X6')
                 w = rec.get('x8') or rec.get('X8')
@@ -1629,7 +1628,6 @@ def redcap_trigger(request):
                 if z or w or c:
                     zone, ward, circle = z or "N/A", w or "N/A", c or "N/A"
 
-            # Fallback to TargetShop by shop name
             if zone == "N/A" and x10:
                 s_name = x10.lower().strip()
                 for t in TargetShop.objects.all():
@@ -1648,26 +1646,40 @@ def redcap_trigger(request):
         enumerator_name = ENUMERATOR_CODES_INV.get(x2, '')
         supervisor_name = ZONAL_OFFICER_CODES_INV.get(x3, '')
 
-        # --- Resolve Enumerator and Supervisor profiles ---
-        enumerator_profile = None
+        # Multi-profile recipient lookup (same as send_sync_notifications)
+        email_recipients = set()
+
         if enumerator_name:
-            enumerator_profile = UserProfile.objects.filter(
-                role='ENUMERATOR', display_name=enumerator_name
-            ).select_related('user').first()
+            enumerator_profiles = UserProfile.objects.filter(
+                display_name__iexact=enumerator_name
+            ).select_related('user')
+            if not enumerator_profiles.exists():
+                enumerator_profiles = UserProfile.objects.filter(
+                    user__username__iexact=enumerator_name
+                ).select_related('user')
+            for prof in enumerator_profiles:
+                if prof and prof.user.email and '@' in prof.user.email:
+                    email_recipients.add(prof.user.email.strip())
 
-        supervisor_profile = None
         if supervisor_name:
-            supervisor_profile = UserProfile.objects.filter(
-                display_name=supervisor_name
-            ).select_related('user').first()
+            first_word = supervisor_name.split()[0]
+            supervisor_profiles = UserProfile.objects.filter(
+                display_name__iexact=supervisor_name
+            ).select_related('user')
+            if not supervisor_profiles.exists():
+                supervisor_profiles = UserProfile.objects.filter(
+                    display_name__icontains=first_word
+                ).select_related('user')
+            for prof in supervisor_profiles:
+                if prof and prof.user.email and '@' in prof.user.email:
+                    email_recipients.add(prof.user.email.strip())
 
-        sub_time_str = rec.get('x4') or rec.get('assessment_end_time') or rec.get('_submission_time')
-        # Try KoboSubmission lookup first
         existing_sub = KoboSubmission.objects.filter(kobo_id=record_id).first()
         if existing_sub and existing_sub.submission_time:
             synced_at_str = timezone.localtime(existing_sub.submission_time).strftime('%d-%m-%Y %H:%M:%S')
         else:
             synced_at_str = timezone.localtime(timezone.now()).strftime('%d-%m-%Y %H:%M:%S')
+
         subject = f"GHMC Wet Market Survey – Record Synced – {enumerator_name or 'N/A'}"
         body = (
             f"GHMC Wet Market Survey – Record Synced\n\n"
@@ -1680,17 +1692,15 @@ def redcap_trigger(request):
             f"Zone:           {zone}\n"
             f"Circle:         {circle}\n"
             f"Ward:           {ward}\n"
-            f"Synced At:      {now_str}\n"
+            f"Synced At:      {synced_at_str}\n"
         )
 
-        email_recipients = set()
-        for prof in [enumerator_profile, supervisor_profile]:
-            if prof and prof.user.email and '@' in prof.user.email:
-                email_recipients.add(prof.user.email.strip())
-
         if email_recipients:
-            send_email_async(subject, body, list(email_recipients))
+            print(f"[REDCAP TRIGGER] record={record_id} recipients={list(email_recipients)}")
+            _send_brevo_sync(subject, body, list(email_recipients))
             print(f"[REDCAP TRIGGER] Notified {len(email_recipients)} email(s)")
+        else:
+            print(f"[REDCAP TRIGGER] SKIP record={record_id} enum='{enumerator_name}' sup='{supervisor_name}'")
 
         return JsonResponse({"status": "ok", "record": record_id}, status=200)
 
