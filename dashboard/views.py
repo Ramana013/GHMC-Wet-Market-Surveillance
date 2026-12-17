@@ -844,7 +844,7 @@ def send_sync_notifications(request):
         ) != 'MANAGER':
             return Response({'error': 'Manager or Admin access only.'}, status=403)
 
-        BATCH_SIZE = 25
+        BATCH_SIZE = 5
         unnotified = list(
             KoboSubmission.objects.filter(notified=False).order_by('id')[:BATCH_SIZE]
         )
