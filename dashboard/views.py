@@ -903,26 +903,36 @@ def send_sync_notifications(request):
             except Exception:
                 pass
 
-            enumerator_profile = (
-                UserProfile.objects.filter(display_name__iexact=enumerator_name)
-                .select_related('user').first()
-                if enumerator_name else None
-            )
-            supervisor_profile = (
-                UserProfile.objects.filter(display_name__iexact=supervisor_name)
-                .select_related('user').first()
-                if supervisor_name else None
-            )
-
             email_recipients = set()
-            for prof in [enumerator_profile, supervisor_profile]:
-                if prof and prof.user.email and '@' in prof.user.email:
-                    email_recipients.add(prof.user.email.strip())
+
+            if enumerator_name:
+                enumerator_profiles = UserProfile.objects.filter(
+                    display_name__iexact=enumerator_name
+                ).select_related('user')
+                if not enumerator_profiles.exists():
+                    enumerator_profiles = UserProfile.objects.filter(
+                        user__username__iexact=enumerator_name
+                    ).select_related('user')
+                for prof in enumerator_profiles:
+                    if prof and prof.user.email and '@' in prof.user.email:
+                        email_recipients.add(prof.user.email.strip())
+
+            if supervisor_name:
+                first_word = supervisor_name.split()[0]
+                supervisor_profiles = UserProfile.objects.filter(
+                    display_name__iexact=supervisor_name
+                ).select_related('user')
+                if not supervisor_profiles.exists():
+                    supervisor_profiles = UserProfile.objects.filter(
+                        display_name__icontains=first_word
+                    ).select_related('user')
+                for prof in supervisor_profiles:
+                    if prof and prof.user.email and '@' in prof.user.email:
+                        email_recipients.add(prof.user.email.strip())
 
             if not email_recipients:
+                print(f"[DEBUG SKIP] record={sub.kobo_id} enum='{enumerator_name}' sup='{supervisor_name}'")
                 skipped_count += 1
-                sub.notified = True
-                sub.save(update_fields=['notified'])
                 continue
 
             if sub.submission_time:
@@ -945,6 +955,7 @@ def send_sync_notifications(request):
                 f"Synced At:      {synced_at_str}\n"
             )
 
+            print(f"[DEBUG SEND] record={sub.kobo_id} recipients={list(email_recipients)}")
             _send_brevo_sync(subject, body, list(email_recipients))
             sub.notified = True
             sub.save(update_fields=['notified'])
