@@ -86,6 +86,21 @@ class KoboSubmission(models.Model):
     shop_name = models.CharField(max_length=255, blank=True, null=True)
     shop_address = models.TextField(blank=True, null=True)  # Using TextField for potentially long addresses
     risk_level = models.CharField(max_length=255, blank=True, null=True)
+    notified = models.BooleanField(default=False)
+
+    STATUS_CHOICES = [
+        ('submitted', 'Submitted'),
+        ('completed', 'Completed'),
+        ('in_progress', 'In Progress'),
+        ('on_hold', 'On Hold'),
+        ('approve', 'Approve'),
+        ('reject', 'Reject'),
+        ('deleted', 'Deleted'),
+    ]
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='submitted')
+    is_deleted = models.BooleanField(default=False)
+    raw_data = models.JSONField(default=dict)
+
 
     # Geographical coordinates
     latitude = models.FloatField(blank=True, null=True)
@@ -99,8 +114,21 @@ class KoboSubmission(models.Model):
     stall_photo_url = models.URLField(max_length=1000, blank=True, null=True)
     license_photo_url = models.URLField(max_length=1000, blank=True, null=True)
 
+
     def __str__(self):
         return f"{self.stall_id} - {self.shop_name} ({self.zonal_officer})"
+
+class SupervisorActionLog(models.Model):
+    record = models.ForeignKey(KoboSubmission, on_delete=models.CASCADE, related_name='action_logs')
+    supervisor = models.ForeignKey(UserProfile, on_delete=models.SET_NULL, null=True, blank=True)
+    action_type = models.CharField(max_length=20)  # 'edit', 'status_change', 'delete'
+    fields_changed = models.JSONField(default=dict, blank=True)  # {"field": {"old": ..., "new": ...}}
+    old_status = models.CharField(max_length=20, blank=True)
+    new_status = models.CharField(max_length=20, blank=True)
+    timestamp = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-timestamp']
 
 
 class TargetShop(models.Model):
@@ -119,3 +147,6 @@ class TargetShop(models.Model):
 
     def __str__(self):
         return self.shop_name
+
+
+

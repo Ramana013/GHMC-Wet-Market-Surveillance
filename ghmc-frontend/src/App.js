@@ -21,6 +21,7 @@ import logoShare from './images/share-india.png';
 import {
   COLUMN_ORDER,
   FIELD_LABELS,
+  FIELD_CHOICES,
   getReadableValue,
   ENUMERATORS,
   OFFICERS,
@@ -243,12 +244,62 @@ const formatDate = (dateObj) => {
     return `${m}-${d}-${y} ${h}:${min}`;
 };
 
+// --- Choice code <-> label helpers ---
+const getChoiceLabel = (key, code) => {
+  const map = FIELD_CHOICES[key];
+  if (!map) return code;
+  return map[String(code)] || code;
+};
+
+const getChoiceCode = (key, val) => {
+  const map = FIELD_CHOICES[key];
+  if (!map) return val;
+  const s = String(val ?? '').trim();
+  if (map[s]) return s; // already a valid code
+  const found = Object.entries(map).find(
+    ([, lbl]) => lbl.toLowerCase() === s.toLowerCase()
+  );
+  return found ? found[0] : s;
+};
+
+
 function App() {
+ const userRole = localStorage.getItem('userRole') || 'ENUMERATOR';
+  const isSuperuser = localStorage.getItem('isSuperuser') === 'true';
+  const isSupervisor = userRole === 'SUPERVISOR';
+// Status column visible to everyone
+const canSeeStatus = true;
+
+// Actions column (Edit / Delete) only for supervisors
+const canEditActions = isSupervisor;
+const STATUS_COLORS = {
+  submitted:   { text: '#2563eb', bg: '#dbeafe' },
+  completed:   { text: '#166534', bg: '#dcfce7' },
+  in_progress: { text: '#b45309', bg: '#fef3c7' },
+  on_hold:     { text: '#6b7280', bg: '#e5e7eb' },
+  approve:     { text: '#15803d', bg: '#bbf7d0' },
+  reject:      { text: '#b91c1c', bg: '#fecaca' },
+  deleted:     { text: '#991b1b', bg: '#f3e8e8' },
+};
+
+const getStatusStyle = (status) => {
+  const key = (status || 'submitted').toLowerCase();
+  return STATUS_COLORS[key] || STATUS_COLORS.submitted;
+};
+
   // Auth State
    const [showProfileModal, setShowProfileModal] = useState(false);
 
-  const userRole = localStorage.getItem('userRole') || 'ENUMERATOR';
-    const isSuperuser = localStorage.getItem('isSuperuser') === 'true';
+// edit states
+    const [fullDataFilters, setFullDataFilters] = useState({
+     status: '', zone: '', circle: '', ward: '',
+      dateFrom: '', dateTo: '', officer: '',stallId: '', shopName: '', submittedBy: '', risk: ''
+    });
+    const [editRecord, setEditRecord] = useState(null);
+    const [editFields, setEditFields] = useState({});
+    const [deleteRecord, setDeleteRecord] = useState(null);
+    const [adminProgress, setAdminProgress] = useState(null);
+
     const isManager = userRole === 'MANAGER';
     const [isAuthenticated, setIsAuthenticated] = useState(!!localStorage.getItem('authToken'));
 
@@ -274,11 +325,14 @@ function App() {
   const [activeTab, setActiveTab] = useState('map');
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 15;
-  const [syncing, setSyncing] = useState(false);
+    const [syncing, setSyncing] = useState(false);
+  const [sendingEmails, setSendingEmails] = useState(false);
   const [syncMessage, setSyncMessage] = useState(null);
   const [showFullData, setShowFullData] = useState(false);
   const [modalImage, setModalImage] = useState(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+    const [toastMessage, setToastMessage] = useState(null); // { type: 'success'|'error', text: '' }
 
   const [lastSyncTime, setLastSyncTime] = useState(localStorage.getItem('lastSync') || 'N/A');
 
@@ -286,7 +340,6 @@ function App() {
   const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' ? window.innerWidth <= 768 : false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
-  const [fullDataFilters, setFullDataFilters] = useState({ stallId: '', shopName: '' });
 
   const [filters, setFilters] = useState({
     date: '', shopName: '', zone: '', ward: '', circle: '',
@@ -379,6 +432,29 @@ function App() {
       setSyncMessage({ title: "Sync Failed", created: 0, updated: 0, error: errorMsg });
     }
     setSyncing(false);
+  };
+      const handleSendNotifications = async () => {
+    setSendingEmails(true);
+    try {
+      const token = localStorage.getItem('authToken');
+      const res = await axios.post('/api/send-sync-notifications/', {}, {
+        headers: { Authorization: `Token ${token}` }
+      });
+      setSyncMessage({
+        title: "Sync Emails Sent!",
+        created: res.data.emails_sent_for_records,
+        updated: res.data.skipped_no_email
+      });
+      fetchDashboardData();
+    } catch (err) {
+      setSyncMessage({
+        title: "Email Notification Failed",
+        created: 0,
+        updated: 0,
+        error: err.response?.data?.error || 'Failed to send notifications.'
+      });
+    }
+    setSendingEmails(false);
   };
 
   const handleExport = async (dataToExport) => {
@@ -588,22 +664,35 @@ function App() {
     };
   };
 
+
   // Filter for Full Data View
   const filteredFullDataSubmissions = submissions.filter(sub => {
-    const matchStall = !fullDataFilters.stallId || String(sub.kobo_id).toLowerCase().includes(fullDataFilters.stallId.toLowerCase()) || String(sub.stall_id || '').toLowerCase().includes(fullDataFilters.stallId.toLowerCase());
-    const matchShopName = !fullDataFilters.shopName || String(sub.shop_name || '').toLowerCase().includes(fullDataFilters.shopName.toLowerCase());
-    return matchStall && matchShopName;
-  });
+  const matchStall = !fullDataFilters.stallId ||
+    String(sub.kobo_id).toLowerCase().includes(fullDataFilters.stallId.toLowerCase()) ||
+    String(sub.stall_id || '').toLowerCase().includes(fullDataFilters.stallId.toLowerCase());
+  const matchShop = !fullDataFilters.shopName ||
+    String(sub.shop_name || '').toLowerCase().includes(fullDataFilters.shopName.toLowerCase());
+  const matchZone = !fullDataFilters.zone || (sub.calculatedZone || '') === fullDataFilters.zone;
+  const matchCircle = !fullDataFilters.circle || (sub.calculatedCircle || '').toLowerCase().includes(fullDataFilters.circle.toLowerCase());
+  const matchWard = !fullDataFilters.ward || (sub.calculatedWard || '').toLowerCase().includes(fullDataFilters.ward.toLowerCase());
+  const matchOfficer = !fullDataFilters.officer || sub.zonal_officer_name === fullDataFilters.officer;
+  const matchEnumerator = !fullDataFilters.submittedBy || sub.submitted_by === fullDataFilters.submittedBy;
+  const matchRisk = !fullDataFilters.risk || (sub.risk_level || '').toLowerCase().includes(fullDataFilters.risk.toLowerCase());
+  const matchStatus = !fullDataFilters.status || (sub.status || 'submitted') === fullDataFilters.status;
+  const matchFrom = !fullDataFilters.dateFrom || (sub.date_of_assessment || '') >= fullDataFilters.dateFrom;
+  const matchTo = !fullDataFilters.dateTo || (sub.date_of_assessment || '') <= fullDataFilters.dateTo;
+  return matchStall && matchShop && matchZone && matchCircle && matchWard && matchOfficer && matchEnumerator && matchRisk && matchStatus && matchFrom && matchTo;
+});
 
    // ==========================================
   // FULL DATA VIEW MODAL
   // ==========================================
-  if (showFullData) {
+    if (showFullData) {
     const fullDataCurrentPage = currentPage;
     const fullDataItemsPerPage = 50;
     const indexOfLastFullDataItem = fullDataCurrentPage * fullDataItemsPerPage;
     const indexOfFirstFullDataItem = indexOfLastFullDataItem - fullDataItemsPerPage;
-    // Sort the full data explicitly by Record ID ASCENDING (Lowest first)
+
     const sortedFullData = [...filteredFullDataSubmissions].sort((a, b) => {
       const idA = Number(a.kobo_id);
       const idB = Number(b.kobo_id);
@@ -614,87 +703,476 @@ function App() {
     const currentFullData = sortedFullData.slice(indexOfFirstFullDataItem, indexOfLastFullDataItem);
     const totalFullDataPages = Math.ceil(filteredFullDataSubmissions.length / fullDataItemsPerPage);
 
-    return (
-      <div style={{ padding: isMobile ? '10px' : '20px', backgroundColor: '#f9f9f9', minHeight: '100vh', fontFamily: 'Arial, sans-serif' }}>
-        <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? '10px' : '0', justifyContent: 'space-between', marginBottom: '20px', alignItems: isMobile ? 'stretch' : 'center' }}>
+    const handleUpdateRecord = async (recordId, payload) => {
+  setIsSavingEdit(true);
+  const token = localStorage.getItem('authToken');
+
+  // Build clean payload — skip calculated/read-only fields
+    const cleanPayload = {};
+  COLUMN_ORDER.forEach(key => {
+    if (
+      key.startsWith('score_') ||
+      key.startsWith('pts_') ||
+      key.startsWith('max_') ||
+      key.startsWith('pct_') ||
+      key.startsWith('risk_level_') ||
+      key.startsWith('rf') ||
+      [
+        'record_id', 'x19', 'x11a',
+        'x13_mobile_no', 'x15_mobile_no',
+        'a11', 'a13', 'a12', 'm1', 'a8', 'b2', 'j1', 'a2', 'a4', 'd2',
+        'wri', 'overall_pct', 'base_class', 'class_step', 'final_class', 'flag_count', 'action_priority'
+      ].includes(key)
+    ) {
+      return;
+    }
+    const value = payload[key];
+    if (value === undefined || value === null) return;
+    cleanPayload[key] = value;
+  });
+
+  const statusVal = payload.status || payload._status || editRecord?.status || 'submitted';
+  cleanPayload.status = statusVal;
+
+  try {
+    const res = await axios.put(`/api/supervisor/submissions/${recordId}/update/`, cleanPayload, {
+      headers: { Authorization: `Token ${token}` }
+    });
+
+    // Refresh dashboard data so edits reflect immediately
+    await fetchDashboardData();
+
+    setEditRecord(null);
+    setToastMessage({
+      type: res.data?.redcap_warning ? 'warning' : 'success',
+      text: res.data?.redcap_warning
+        ? `Saved locally, but REDCap warned: ${res.data.redcap_warning}`
+        : 'Record updated successfully!'
+    });
+
+    // Auto-hide toast after 4 seconds
+    setTimeout(() => setToastMessage(null), 4000);
+  } catch (err) {
+    console.error("Update failed:", err.response?.data || err.message);
+    setToastMessage({
+      type: 'error',
+      text: 'Failed to save changes: ' + (err.response?.data?.error || err.message)
+    });
+    setTimeout(() => setToastMessage(null), 5000);
+  } finally {
+    setIsSavingEdit(false);
+  }
+};
+
+    const handleDeleteRecord = async (recordId) => {
+      const token = localStorage.getItem('authToken');
+      await axios.post(`/api/supervisor/submissions/${recordId}/delete/`, {}, {
+        headers: { Authorization: `Token ${token}` }
+      });
+      fetchDashboardData();
+    };
+
+        return (
+      <div style={{ padding: isMobile ? '10px' : '20px', backgroundColor: '#f9f9f9', height: '100vh', display: 'flex', flexDirection: 'column', fontFamily: 'Arial, sans-serif', overflow: 'hidden' }}>
+        {toastMessage && (
+          <div
+            style={{
+              position: 'fixed',
+              top: '20px',
+              right: '20px',
+              zIndex: 99999,
+              padding: '12px 20px',
+              borderRadius: '8px',
+              fontWeight: 'bold',
+              fontSize: '13px',
+              color: 'white',
+              backgroundColor:
+                toastMessage.type === 'success'
+                  ? '#10b981'
+                  : toastMessage.type === 'warning'
+                  ? '#f59e0b'
+                  : '#ef4444',
+              boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+              maxWidth: '400px',
+            }}
+          >
+            {toastMessage.text}
+          </div>
+        )}
+        <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: '10px', justifyContent: 'space-between', marginBottom: '20px', alignItems: isMobile ? 'stretch' : 'center', flexShrink: 0 }}>
           <h2 style={{ margin: 0, fontSize: isMobile ? '16px' : '24px' }}>Full REDCap Data ({filteredFullDataSubmissions.length} Records)</h2>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
-            {/* NEW FILTERS BESIDE EXPORT BUTTON */}
-            <input
-              type="text"
-              placeholder="Filter by Record ID..."
-              value={fullDataFilters.stallId}
-              onChange={(e) => setFullDataFilters({...fullDataFilters, stallId: e.target.value})}
-              style={{ padding: '8px 12px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '13px' }}
-            />
-            <input
-              type="text"
-              placeholder="Filter by Shop Name..."
-              value={fullDataFilters.shopName}
-              onChange={(e) => setFullDataFilters({...fullDataFilters, shopName: e.target.value})}
-              style={{ padding: '8px 12px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '13px' }}
-            />
-
-            <button onClick={() => handleExport(filteredFullDataSubmissions)} disabled={isExporting} style={{ marginRight: isMobile ? '0' : '10px', padding: '10px 20px', backgroundColor: isExporting ? '#95a5a6' : '#3498db', color: 'white', border: 'none', borderRadius: '4px', cursor: isExporting ? 'not-allowed' : 'pointer', fontWeight: 'bold' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+            <button onClick={() => handleExport(filteredFullDataSubmissions)} disabled={isExporting} style={{ padding: '10px 20px', backgroundColor: isExporting ? '#95a5a6' : '#3498db', color: 'white', border: 'none', borderRadius: '4px', cursor: isExporting ? 'not-allowed' : 'pointer', fontWeight: 'bold' }}>
               {isExporting ? '⏳ Exporting...' : '⬇️ Export Full Excel'}
             </button>
             <button onClick={() => setShowFullData(false)} style={{ padding: '10px 20px', backgroundColor: '#e74c3c', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>✖ Close</button>
           </div>
         </div>
 
-        <div style={{ overflowX: 'auto', backgroundColor: 'white', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', maxHeight: '70vh' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: isMobile ? '10px' : '12px' }}>
-            <thead>
-              <tr style={{ backgroundColor: '#2c3e50', color: 'white', textAlign: 'left', position: 'sticky', top: 0, zIndex: 2 }}>
-                {COLUMN_ORDER.map(key => (<th key={key} style={{ padding: '10px', whiteSpace: 'nowrap' }}>{FIELD_LABELS[key] || key}</th>))}
-              </tr>
-            </thead>
-                        <tbody>
-              {currentFullData.map(sub => {
-                const details = getAdminDetails(sub.latitude, sub.longitude, sub.raw_data, sub.shop_name);
-                return (
-                  <tr key={sub.kobo_id} style={{ borderBottom: '1px solid #eee' }}>
-                    {COLUMN_ORDER.map(key => {
-                      if (key === 'x6') return <td key={key} style={{ padding: '8px' }}>{details.zone}</td>;
-                      if (key === 'x7') return <td key={key} style={{ padding: '8px' }}>{details.circle}</td>;
-                      if (key === 'x8') return <td key={key} style={{ padding: '8px' }}>{details.ward}</td>;
-                      if (key === 'x18_latitude') return <td key={key} style={{ padding: '8px' }}>{sub.latitude || sub.raw_data?.x18_latitude || ''}</td>;
-                      if (key === 'x18_longitude') return <td key={key} style={{ padding: '8px' }}>{sub.longitude || sub.raw_data?.x18_longitude || ''}</td>;
-                      if (key === 'x19') return (
-                          <td key={key} style={{ padding: '8px' }}>
-                            {sub.kobo_id ? <SafeImage recordId={sub.kobo_id} fieldName="x19" alt="Stall" onClick={setModalImage} style={{ height: '60px', width: '60px', objectFit: 'cover', borderRadius: '4px' }} /> : ""}
-                          </td>
-                        );
-                      if (key === 'x11a') return (
-                        <td key={key} style={{ padding: '8px' }}>
-                          {sub.kobo_id ? <SafeImage recordId={sub.kobo_id} fieldName="x11a" alt="License" onClick={setModalImage} style={{ height: '60px', width: '60px', objectFit: 'cover', borderRadius: '4px' }} /> : ""}
-                        </td>
-                      );
+                <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: '16px', flex: 1, minHeight: 0, alignItems: 'stretch' }}>
+                    {/* LEFT FILTER SIDEBAR */}
+          <div style={{ width: isMobile ? '100%' : '260px', backgroundColor: 'white', padding: '15px', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', flexShrink: 0, display: 'flex', flexDirection: 'column', maxHeight: '100%', overflowY: 'auto' }}>
+            <h3 style={{ margin: '0 0 10px 0', fontSize: '13px', color: theme.navy }}>Filters</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
 
-                      // REVERTED: Fetch raw value and translate it based on FIELD_CHOICES
-                      let cellValue = getFieldValue(sub.raw_data, key);
-                      cellValue = getReadableValue(key, cellValue);
-                      return <td key={key} style={{ padding: '8px', maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={cellValue}>{cellValue}</td>;
-                    })}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 'bold', color: theme.textMuted }}>Status</label>
+                <select value={fullDataFilters.status} onChange={e => setFullDataFilters({...fullDataFilters, status: e.target.value})} style={{ width: '100%', padding: '7px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}>
+                  <option value="">All Statuses</option>
+                  <option value="submitted">Submitted</option>
+                  <option value="completed">Completed</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="on_hold">On Hold</option>
+                  <option value="approve">Approve</option>
+                  <option value="reject">Reject</option>
+                  <option value="deleted">Deleted</option>
+                </select>
+              </div>
 
-        {/* PAGINATION FOR FULL DATA */}
-        <div style={{ marginTop: '15px', display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? '10px' : '0', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: '13px', color: '#64748b' }}>
-            Showing {filteredFullDataSubmissions.length > 0 ? indexOfFirstFullDataItem + 1 : 0} - {Math.min(indexOfLastFullDataItem, filteredFullDataSubmissions.length)} of {filteredFullDataSubmissions.length} records
-          </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <button onClick={() => setCurrentPage(p => Math.max(p - 1, 1))} disabled={fullDataCurrentPage === 1} style={{ padding: '6px 12px', cursor: fullDataCurrentPage === 1 ? 'not-allowed' : 'pointer', backgroundColor: 'white', border: '1px solid #e2e8f0', borderRadius: '4px', fontSize: '13px', fontWeight: 'bold', color: fullDataCurrentPage === 1 ? '#94a3b8' : '#2563eb' }}>Previous</button>
-            <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#0f172a' }}>Page {fullDataCurrentPage} of {totalFullDataPages || 1}</span>
-            <button onClick={() => setCurrentPage(p => Math.min(p + 1, totalFullDataPages))} disabled={fullDataCurrentPage === totalFullDataPages || totalFullDataPages === 0} style={{ padding: '6px 12px', cursor: (fullDataCurrentPage === totalFullDataPages || totalFullDataPages === 0) ? 'not-allowed' : 'pointer', backgroundColor: 'white', border: '1px solid #e2e8f0', borderRadius: '4px', fontSize: '13px', fontWeight: 'bold', color: (fullDataCurrentPage === totalFullDataPages || totalFullDataPages === 0) ? '#94a3b8' : '#2563eb' }}>Next</button>
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 'bold', color: theme.textMuted }}>Zone</label>
+                <select value={fullDataFilters.zone} onChange={e => setFullDataFilters({...fullDataFilters, zone: e.target.value, circle: '', ward: ''})} style={{ width: '100%', padding: '7px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}>
+                  <option value="">All Zones</option>
+                  {SIX_ZONES.map(z => <option key={z.name} value={z.name}>{z.name}</option>)}
+                </select>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 'bold', color: theme.textMuted }}>Circle</label>
+                <select value={fullDataFilters.circle} onChange={e => setFullDataFilters({...fullDataFilters, circle: e.target.value, ward: ''})} style={{ width: '100%', padding: '7px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}>
+                  <option value="">All Circles</option>
+                  {availableCircles.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 'bold', color: theme.textMuted }}>Ward</label>
+                <select value={fullDataFilters.ward} onChange={e => setFullDataFilters({...fullDataFilters, ward: e.target.value})} style={{ width: '100%', padding: '7px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}>
+                  <option value="">All Wards</option>
+                  {availableWards.map(w => <option key={w} value={w}>{w}</option>)}
+                </select>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 'bold', color: theme.textMuted }}>Record / Stall ID</label>
+                <input type="text" placeholder="Filter..." value={fullDataFilters.stallId} onChange={e => setFullDataFilters({...fullDataFilters, stallId: e.target.value})} style={{ width: '100%', padding: '7px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }} />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 'bold', color: theme.textMuted }}>Shop Name</label>
+                <input type="text" placeholder="Filter..." value={fullDataFilters.shopName} onChange={e => setFullDataFilters({...fullDataFilters, shopName: e.target.value})} style={{ width: '100%', padding: '7px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }} />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 'bold', color: theme.textMuted }}>From Date</label>
+                <input type="date" value={fullDataFilters.dateFrom} onChange={e => setFullDataFilters({...fullDataFilters, dateFrom: e.target.value})} style={{ width: '100%', padding: '7px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }} />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 'bold', color: theme.textMuted }}>To Date</label>
+                <input type="date" value={fullDataFilters.dateTo} onChange={e => setFullDataFilters({...fullDataFilters, dateTo: e.target.value})} style={{ width: '100%', padding: '7px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }} />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 'bold', color: theme.textMuted }}>Officer</label>
+                <select value={fullDataFilters.officer} onChange={e => setFullDataFilters({...fullDataFilters, officer: e.target.value})} style={{ width: '100%', padding: '7px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}>
+                  <option value="">All Officers</option>
+                  {dynamicOfficers.map(o => <option key={o} value={o}>{o}</option>)}
+                </select>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 'bold', color: theme.textMuted }}>Enumerator</label>
+                <select value={fullDataFilters.submittedBy} onChange={e => setFullDataFilters({...fullDataFilters, submittedBy: e.target.value})} style={{ width: '100%', padding: '7px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}>
+                  <option value="">All Enumerators</option>
+                  {dynamicEnumerators.map(e => <option key={e} value={e}>{e}</option>)}
+                </select>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 'bold', color: theme.textMuted }}>Risk Level</label>
+                <select value={fullDataFilters.risk} onChange={e => setFullDataFilters({...fullDataFilters, risk: e.target.value})} style={{ width: '100%', padding: '7px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}>
+                  <option value="">All Risks</option>
+                  {RISK_LEVELS.map(r => <option key={r} value={r}>{r}</option>)}
+                </select>
+              </div>
+
+              <button onClick={() => setFullDataFilters({ status: '', zone: '', circle: '', ward: '', stallId: '', shopName: '', dateFrom: '', dateTo: '', officer: '', submittedBy: '', risk: '' })} style={{ padding: '7px', backgroundColor: theme.blue, color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', fontSize: '12px' }}>Reset Filters</button>
+            </div>
+          </div>
+
+          {/* TABLE WITH ALL ORIGINAL COLUMNS */}
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+            <div style={{ flex: 1, overflow: 'auto', backgroundColor: 'white', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', minHeight: 0 }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: isMobile ? '10px' : '12px' }}>
+  <thead>
+        <tr style={{ backgroundColor: '#2c3e50', color: 'white', textAlign: 'left', position: 'sticky', top: 0, zIndex: 2 }}>
+      {canSeeStatus && <th style={{ padding: '10px', whiteSpace: 'nowrap' }}>Status</th>}
+      {canEditActions && <th style={{ padding: '10px', whiteSpace: 'nowrap' }}>Actions</th>}
+      {COLUMN_ORDER.map(key => (
+        <th key={key} style={{ padding: '10px', whiteSpace: 'nowrap' }}>
+          {FIELD_LABELS[key] || key}
+        </th>
+      ))}
+    </tr>
+  </thead>
+  <tbody>
+    {currentFullData.map(sub => {
+      const details = getAdminDetails(sub.latitude, sub.longitude, sub.raw_data, sub.shop_name);
+      return (
+        <tr key={sub.kobo_id} style={{ borderBottom: '1px solid #eee' }}>
+          {canSeeStatus && (
+            <td style={{ padding: '8px' }}>
+              <span
+                style={{
+                  backgroundColor: getStatusStyle(sub.status).bg,
+                  color: getStatusStyle(sub.status).text,
+                  padding: '4px 10px',
+                  borderRadius: '12px',
+                  fontWeight: 'bold',
+                  fontSize: '11px',
+                  whiteSpace: 'nowrap',
+                  display: 'inline-block'
+                }}
+              >
+                {(sub.status || 'submitted').replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase())}
+              </span>
+            </td>
+          )}
+
+          {canEditActions && (
+            <td style={{ padding: '8px', display: 'flex', gap: '6px' }}>
+              <button
+                onClick={() => {
+  setEditRecord(sub);
+  const fullEditFields = {};
+  COLUMN_ORDER.forEach(key => {
+    // Skip calculated/read-only fields and file uploads
+    if (
+      key === 'record_id' ||
+      key === 'x19' ||
+      key === 'x11a' ||
+      key.startsWith('score_') ||
+      key.startsWith('pts_') ||
+      key.startsWith('max_') ||
+      key.startsWith('pct_') ||
+      key.startsWith('risk_level_') ||
+      key.startsWith('rf') ||
+      ['wri', 'overall_pct', 'base_class', 'flag_count', 'class_step', 'action_priority', 'final_class'].includes(key)
+    ) {
+      return;
+    }
+    let val = getFieldValue(sub.raw_data, key);
+    if (val === '' || val === undefined) {
+      val = sub[key] !== undefined && sub[key] !== null ? sub[key] : '';
+    }
+    // Convert label -> code so <select> value matches option code
+    if (FIELD_CHOICES[key]) {
+      val = getChoiceCode(key, val);
+    }
+    fullEditFields[key] = val;
+  });
+  fullEditFields.status = sub.status || 'submitted';
+  setEditFields(fullEditFields);
+}}
+                style={{ padding: '4px 10px', backgroundColor: '#f59e0b', color: 'white', border: 'none', borderRadius: '4px', fontSize: '11px', cursor: 'pointer' }}
+              >
+                Edit
+              </button>
+              <button
+                onClick={() => setDeleteRecord(sub)}
+                style={{ padding: '4px 10px', backgroundColor: '#ef4444', color: 'white', border: 'none', borderRadius: '4px', fontSize: '11px', cursor: 'pointer' }}
+              >
+                Delete
+              </button>
+            </td>
+          )}
+
+          {COLUMN_ORDER.map(key => {
+            if (key === 'x6') return <td key={key} style={{ padding: '8px' }}>{details.zone}</td>;
+            if (key === 'x7') return <td key={key} style={{ padding: '8px' }}>{details.circle}</td>;
+            if (key === 'x8') return <td key={key} style={{ padding: '8px' }}>{details.ward}</td>;
+            if (key === 'x18_latitude') return <td key={key} style={{ padding: '8px' }}>{sub.latitude || sub.raw_data?.x18_latitude || ''}</td>;
+            if (key === 'x18_longitude') return <td key={key} style={{ padding: '8px' }}>{sub.longitude || sub.raw_data?.x18_longitude || ''}</td>;
+            if (key === 'x19') return (
+              <td key={key} style={{ padding: '8px' }}>
+                {sub.kobo_id ? <SafeImage recordId={sub.kobo_id} fieldName="x19" alt="Stall" onClick={setModalImage} style={{ height: '60px', width: '60px', objectFit: 'cover', borderRadius: '4px' }} /> : ""}
+              </td>
+            );
+            if (key === 'x11a') return (
+              <td key={key} style={{ padding: '8px' }}>
+                {sub.kobo_id ? <SafeImage recordId={sub.kobo_id} fieldName="x11a" alt="License" onClick={setModalImage} style={{ height: '60px', width: '60px', objectFit: 'cover', borderRadius: '4px' }} /> : ""}
+              </td>
+            );
+            let cellValue = getFieldValue(sub.raw_data, key);
+            cellValue = getReadableValue(key, cellValue);
+            return <td key={key} style={{ padding: '8px', maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={cellValue}>{cellValue}</td>;
+          })}
+        </tr>
+      );
+    })}
+  </tbody>
+</table>
+            </div>
+
+            {/* Pagination */}
+                        {/* Pagination */}
+            <div style={{ marginTop: '15px', display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? '10px' : '0', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
+              <span style={{ fontSize: '13px', color: '#64748b' }}>
+                Showing {filteredFullDataSubmissions.length > 0 ? indexOfFirstFullDataItem + 1 : 0} - {Math.min(indexOfLastFullDataItem, filteredFullDataSubmissions.length)} of {filteredFullDataSubmissions.length} records
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <button onClick={() => setCurrentPage(p => Math.max(p - 1, 1))} disabled={fullDataCurrentPage === 1} style={{ padding: '6px 12px', cursor: fullDataCurrentPage === 1 ? 'not-allowed' : 'pointer', backgroundColor: 'white', border: '1px solid #e2e8f0', borderRadius: '4px', fontSize: '13px', fontWeight: 'bold', color: fullDataCurrentPage === 1 ? '#94a3b8' : '#2563eb' }}>Previous</button>
+                <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#0f172a' }}>Page {fullDataCurrentPage} of {totalFullDataPages || 1}</span>
+                <button onClick={() => setCurrentPage(p => Math.min(p + 1, totalFullDataPages))} disabled={fullDataCurrentPage === totalFullDataPages || totalFullDataPages === 0} style={{ padding: '6px 12px', cursor: (fullDataCurrentPage === totalFullDataPages || totalFullDataPages === 0) ? 'not-allowed' : 'pointer', backgroundColor: 'white', border: '1px solid #e2e8f0', borderRadius: '4px', fontSize: '13px', fontWeight: 'bold', color: (fullDataCurrentPage === totalFullDataPages || totalFullDataPages === 0) ? '#94a3b8' : '#2563eb' }}>Next</button>
+              </div>
+            </div>
           </div>
         </div>
+
+        {/* EDIT MODAL */}
+        {editRecord && (
+          <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 10000, padding: '16px' }}>
+            <div style={{ backgroundColor: 'white', padding: '20px', borderRadius: '10px', width: '100%', maxWidth: '600px', maxHeight: '90vh', overflowY: 'auto' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
+                <h3 style={{ margin: 0, color: theme.navy }}>Edit Record #{editRecord.kobo_id}</h3>
+                <button onClick={() => setEditRecord(null)} style={{ background: 'none', border: 'none', fontSize: '18px', cursor: 'pointer' }}>✖</button>
+              </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', maxHeight: '60vh', overflowY: 'auto', paddingRight: '6px' }}>
+  {COLUMN_ORDER.filter(key =>
+    key !== 'record_id' &&
+    key !== 'x19' &&
+    key !== 'x11a' &&
+    !key.startsWith('score_') &&
+    !key.startsWith('pts_') &&
+    !key.startsWith('max_') &&
+    !key.startsWith('pct_') &&
+    !key.startsWith('risk_level_') &&
+    !key.startsWith('rf') &&
+    !['wri', 'overall_pct', 'base_class', 'flag_count', 'class_step', 'action_priority', 'final_class'].includes(key)
+  ).map(key => {
+    const isChoice = !!FIELD_CHOICES[key];
+    const currentCode = getChoiceCode(key, editFields[key]);
+    return (
+      <div key={key}>
+        <label style={{ fontSize: '11px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '3px' }}>
+          {FIELD_LABELS[key] || key}
+        </label>
+        {isChoice ? (
+          <select
+            value={currentCode}
+            onChange={e => setEditFields({ ...editFields, [key]: e.target.value })}
+            style={{ width: '100%', padding: '7px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}
+          >
+            <option value="">-- Select --</option>
+            {Object.entries(FIELD_CHOICES[key]).map(([code, label]) => (
+              <option key={code} value={code}>{label}</option>
+            ))}
+          </select>
+        ) : (
+          <input
+            type="text"
+            value={editFields[key] || ''}
+            onChange={e => setEditFields({ ...editFields, [key]: e.target.value })}
+            style={{ width: '100%', padding: '7px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}
+          />
+        )}
+      </div>
+    );
+  })}
+  <div>
+    <label style={{ fontSize: '11px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '3px' }}>Status</label>
+    <select
+      value={editFields.status || 'submitted'}
+      onChange={e => setEditFields({ ...editFields, status: e.target.value })}
+      style={{ width: '100%', padding: '7px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}
+    >
+      <option value="submitted">Submitted</option>
+      <option value="completed">Completed</option>
+      <option value="in_progress">In Progress</option>
+      <option value="on_hold">On Hold</option>
+      <option value="approve">Approve</option>
+            <option value="reject">Reject</option>
+              <option value="deleted">Deleted</option>
+            </select>
+          </div>
+        </div>
+
+              <div style={{ display: 'flex', gap: '10px', marginTop: '15px' }}>
+                <button
+                  onClick={async () => {
+                    await handleUpdateRecord(editRecord.kobo_id, editFields);
+                  }}
+                  disabled={isSavingEdit}
+                  style={{
+                    flex: 1,
+                    padding: '10px',
+                    backgroundColor: isSavingEdit ? '#94a3b8' : theme.success,
+                    color: 'white',
+                    border: 'none',
+                    borderRadius: '6px',
+                    fontWeight: 'bold',
+                    cursor: isSavingEdit ? 'not-allowed' : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '8px'
+                  }}
+                >
+                  {isSavingEdit ? (
+                    <>
+                      <span
+                        style={{
+                          width: '14px',
+                          height: '14px',
+                          border: '2px solid white',
+                          borderTop: '2px solid transparent',
+                          borderRadius: '50%',
+                          display: 'inline-block',
+                          animation: 'spin 0.8s linear infinite'
+                        }}
+                      />
+                      Saving...
+                    </>
+                  ) : (
+                    'Save Changes'
+                  )}
+                </button>
+                <button
+                  onClick={() => setEditRecord(null)}
+                  style={{ padding: '10px 18px', backgroundColor: '#e2e8f0', color: theme.navy, border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* DELETE CONFIRM MODAL */}
+        {deleteRecord && (
+          <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 10000, padding: '16px' }}>
+            <div style={{ backgroundColor: 'white', padding: '20px', borderRadius: '10px', width: '100%', maxWidth: '450px' }}>
+              <h3 style={{ margin: '0 0 10px 0', color: theme.navy }}>Confirm Delete</h3>
+              <p style={{ fontSize: '13px', color: theme.textMain }}>Are you sure you want to mark this record as deleted?</p>
+              <div style={{ fontSize: '12px', lineHeight: '1.8', marginBottom: '15px' }}>
+                <div><strong>Record ID:</strong> {deleteRecord.kobo_id}</div>
+                <div><strong>Stall ID:</strong> {deleteRecord.stall_id}</div>
+                <div><strong>Owner:</strong> {deleteRecord.owner_name}</div>
+                <div><strong>Number:</strong> {deleteRecord.owner_mobile}</div>
+                <div><strong>Zone:</strong> {getAdminDetails(deleteRecord.latitude, deleteRecord.longitude, deleteRecord.raw_data, deleteRecord.shop_name).zone}</div>
+                <div><strong>Circle:</strong> {getAdminDetails(deleteRecord.latitude, deleteRecord.longitude, deleteRecord.raw_data, deleteRecord.shop_name).circle}</div>
+                <div><strong>Ward:</strong> {getAdminDetails(deleteRecord.latitude, deleteRecord.longitude, deleteRecord.raw_data, deleteRecord.shop_name).ward}</div>
+                <div><strong>Submitted At:</strong> {deleteRecord.submission_time}</div>
+                <div><strong>Final Class:</strong> {deleteRecord.risk_level}</div>
+              </div>
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <button onClick={async () => { await handleDeleteRecord(deleteRecord.kobo_id); setDeleteRecord(null); }} style={{ flex: 1, padding: '10px', backgroundColor: theme.danger, color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>Yes, Delete</button>
+                <button onClick={() => setDeleteRecord(null)} style={{ padding: '10px 18px', backgroundColor: '#e2e8f0', color: theme.navy, border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>Cancel</button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {modalImage && (
           <div style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', backgroundColor: 'rgba(0,0,0,0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 9999, cursor: 'zoom-out' }} onClick={() => setModalImage(null)}>
@@ -742,115 +1220,126 @@ function App() {
            </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', alignItems: isMobile ? 'stretch' : 'center', gap: isMobile ? '10px' : '20px' }}>
+                <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', alignItems: isMobile ? 'stretch' : 'center', gap: isMobile ? '10px' : '20px' }}>
 
-                      {/* Group for Sync & Profile Buttons */}
-           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+          {/* Group for Sync + Send Emails + Profile */}
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '16px' }}>
 
-             {/* Buttons Row: Sync + Profile */}
-             <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
+            {/* Sync Button + Last Sync directly underneath */}
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
+              <button
+                onClick={handleSync}
+                disabled={syncing || sendingEmails}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+                  padding: '8px 16px',
+                  backgroundColor: (syncing || sendingEmails) ? '#64748b' : theme.success,
+                  color: 'white', border: 'none', borderRadius: '6px',
+                  cursor: (syncing || sendingEmails) ? 'not-allowed' : 'pointer',
+                  fontWeight: 'bold', fontSize: '13px', whiteSpace: 'nowrap'
+                }}
+              >
+                <IconRefresh /> {syncing ? 'Syncing...' : 'Sync Live REDCap Data'}
+              </button>
 
-               {/* Sync Column (Button + Last Sync directly underneath) */}
-               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                 <button
-                   onClick={handleSync}
-                   disabled={syncing}
-                   style={{
-                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-                     padding: '8px 16px',
-                     backgroundColor: syncing ? '#64748b' : theme.success,
-                     color: 'white', border: 'none', borderRadius: '6px',
-                     cursor: syncing ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '13px'
-                   }}
-                 >
-                   <IconRefresh /> {syncing ? 'Syncing...' : 'Sync Live REDCap Data'}
-                 </button>
+              <div style={{ display: 'flex', alignItems: 'center', fontSize: '11px', color: '#cbd5e1', marginTop: '4px' }}>
+                <span style={{ width: '8px', height: '8px', backgroundColor: theme.success, borderRadius: '50%', marginRight: '5px' }}></span>
+                Last Sync: {lastSyncTime}
+              </div>
+            </div>
 
-                 <div style={{ display: 'flex', alignItems: 'center', fontSize: '11px', color: '#cbd5e1', marginTop: '4px' }}>
-                   <span style={{ width: '8px', height: '8px', backgroundColor: theme.success, borderRadius: '50%', marginRight: '5px' }}></span>
-                   Last Sync: {lastSyncTime}
-                 </div>
-               </div>
+            {/* Send Sync Emails Button — Admin only */}
+            {isSuperuser && (
+              <button
+                onClick={handleSendNotifications}
+                disabled={syncing || sendingEmails}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
+                  padding: '8px 16px',
+                  backgroundColor: (syncing || sendingEmails) ? '#94a3b8' : '#2563eb',
+                  color: 'white', border: 'none', borderRadius: '6px',
+                  cursor: (syncing || sendingEmails) ? 'not-allowed' : 'pointer',
+                  fontWeight: 'bold', fontSize: '13px', whiteSpace: 'nowrap'
+                }}
+              >
+                📧 {sendingEmails ? 'Sending...' : 'Send Sync Emails'}
+              </button>
+            )}
 
-               {/* Profile Column (Light visible button + Username directly underneath) */}
-               <div ref={profileMenuRef} style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                 <button
-                   onClick={() => setProfileMenuOpen(!profileMenuOpen)}
-                   style={{
-                     display: 'flex', alignItems: 'center', gap: '6px',
-                     padding: '8px 14px',
-                     backgroundColor: '#e2e8f0',   // Light color that is clearly visible on navy header
-                     color: '#0f172a',             // Dark text for contrast
-                     border: '1px solid #cbd5e1', borderRadius: '6px',
-                     cursor: 'pointer', fontWeight: 'bold', fontSize: '13px'
-                   }}
-                 >
-                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                     <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-                     <circle cx="12" cy="7" r="4" />
-                   </svg>
-                   Profile
-                 </button>
+            {/* Profile Button + Username underneath */}
+            <div ref={profileMenuRef} style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+              <button
+                onClick={() => setProfileMenuOpen(!profileMenuOpen)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: '6px',
+                  padding: '8px 14px',
+                  backgroundColor: '#e2e8f0',
+                  color: '#0f172a',
+                  border: '1px solid #cbd5e1', borderRadius: '6px',
+                  cursor: 'pointer', fontWeight: 'bold', fontSize: '13px', whiteSpace: 'nowrap'
+                }}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                  <circle cx="12" cy="7" r="4" />
+                </svg>
+                Profile
+              </button>
 
-                 {/* Username underneath Profile button */}
-                 <div style={{ fontSize: '11px', color: '#cbd5e1', marginTop: '4px', fontWeight: 'bold' }}>
-                   {localStorage.getItem('displayName') || localStorage.getItem('userRole') || 'User'}
-                 </div>
+              <div style={{ fontSize: '11px', color: '#cbd5e1', marginTop: '4px', fontWeight: 'bold' }}>
+                {localStorage.getItem('displayName') || localStorage.getItem('userRole') || 'User'}
+              </div>
 
-                 {profileMenuOpen && (
-                   <div style={{
-                     position: 'absolute', right: 0, top: '110%',
-                     backgroundColor: 'white', color: '#0f172a',
-                     borderRadius: '8px', boxShadow: '0 10px 25px rgba(0,0,0,0.25)',
-                     minWidth: '180px', zIndex: 1000, overflow: 'hidden',
-                     border: '1px solid #e2e8f0'
-                   }}>
-                     <div
-                       onClick={() => { setProfileMenuOpen(false); setShowProfileModal(true); }}
-                       style={{
-                         display: 'flex', alignItems: 'center', gap: '8px',
-                         padding: '10px 14px', cursor: 'pointer', fontSize: '13px',
-                         borderBottom: '1px solid #e2e8f0', fontWeight: 'bold'
-                       }}
-                     >
-                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                         <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-                         <circle cx="12" cy="7" r="4" />
-                       </svg>
-                       My Profile
-                     </div>
-                     <div
-                       onClick={() => {
-                                                  setProfileMenuOpen(false);
-                         localStorage.removeItem('authToken');
-                         localStorage.removeItem('userRole');
-                         localStorage.removeItem('displayName');
-                         localStorage.removeItem('isSuperuser');
-                         window.location.reload();
-                       }}
-                       style={{
-                         display: 'flex', alignItems: 'center', gap: '8px',
-                         padding: '10px 14px', cursor: 'pointer', fontSize: '13px',
-                         color: '#ef4444', fontWeight: 'bold'
-                       }}
-                     >
-                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                         <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-                         <polyline points="16 17 21 12 16 7" />
-                         <line x1="21" y1="12" x2="9" y2="12" />
-                       </svg>
-                       Logout
-                     </div>
-                   </div>
-                 )}
-               </div>
+              {profileMenuOpen && (
+                <div style={{
+                  position: 'absolute', right: 0, top: '110%',
+                  backgroundColor: 'white', color: '#0f172a',
+                  borderRadius: '8px', boxShadow: '0 10px 25px rgba(0,0,0,0.25)',
+                  minWidth: '180px', zIndex: 1000, overflow: 'hidden',
+                  border: '1px solid #e2e8f0'
+                }}>
+                  <div
+                    onClick={() => { setProfileMenuOpen(false); setShowProfileModal(true); }}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: '8px',
+                      padding: '10px 14px', cursor: 'pointer', fontSize: '13px',
+                      borderBottom: '1px solid #e2e8f0', fontWeight: 'bold'
+                    }}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                      <circle cx="12" cy="7" r="4" />
+                    </svg>
+                    My Profile
+                  </div>
+                  <div
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      localStorage.removeItem('authToken');
+                      localStorage.removeItem('userRole');
+                      localStorage.removeItem('displayName');
+                      localStorage.removeItem('isSuperuser');
+                      window.location.reload();
+                    }}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: '8px',
+                      padding: '10px 14px', cursor: 'pointer', fontSize: '13px',
+                      color: '#ef4444', fontWeight: 'bold'
+                    }}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                      <polyline points="16 17 21 12 16 7" />
+                      <line x1="21" y1="12" x2="9" y2="12" />
+                    </svg>
+                    Logout
+                  </div>
+                </div>
+              )}
+            </div>
 
-             </div>
-           </div>
-
-
-
-           </div>
+          </div>
+        </div>
       </header>
 
       {/* TABS & TOP ACTION BUTTONS */}
@@ -1432,13 +1921,12 @@ function App() {
                       <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '10px', marginTop: '5px', minWidth: isMobile ? '280px' : 'auto' }}>
                           <thead>
-                            <tr style={{ borderBottom: `2px solid ${theme.border}`, textAlign: 'left', color: theme.textMuted }}>
-                              <th style={{ padding: '4px 0' }}>Risk Level</th>
-                              <th style={{ padding: '4px 0' }}>Range</th>
-                              <th style={{ padding: '4px 0' }}>Meaning / Action</th>
-                              <th style={{ padding: '4px 0', textAlign: 'right' }}>Count</th>
-                            </tr>
-                          </thead>
+                          <tr style={{ backgroundColor: '#2c3e50', color: 'white', textAlign: 'left', position: 'sticky', top: 0, zIndex: 2 }}>
+                            {canSeeStatus && <th style={{ padding: '10px', whiteSpace: 'nowrap' }}>Status</th>}
+                            {canSeeStatus && <th style={{ padding: '10px', whiteSpace: 'nowrap' }}>Actions</th>}
+                            {COLUMN_ORDER.map(key => (<th key={key} style={{ padding: '10px', whiteSpace: 'nowrap' }}>{FIELD_LABELS[key] || key}</th>))}
+                          </tr>
+                        </thead>
                           <tbody>
                             <tr style={{ borderBottom: `1px solid ${theme.border}` }}>
                               <td style={{ padding: '4px 0', fontWeight: 'bold', color: theme.success }}>Low</td>

@@ -13,7 +13,8 @@ class KoboSubmissionSerializer(serializers.ModelSerializer):
             'kobo_id', 'stall_id', 'zonal_officer_name', 'date_of_assessment',
             'submitted_by', 'owner_name', 'owner_mobile', 'shop_name',
             'shop_address', 'risk_level', 'latitude', 'longitude',
-            'submission_time', 'raw_data', 'stall_photo_url', 'license_photo_url'
+            'submission_time', 'raw_data', 'stall_photo_url', 'license_photo_url',
+            'status', 'is_deleted'
         ]
 
     def get_submitted_by(self, obj):

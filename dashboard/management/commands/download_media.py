@@ -2,11 +2,10 @@ import os
 import requests
 from django.core.management.base import BaseCommand
 from django.conf import settings
-from dashboard.models import KoboSubmission
 
 
 class Command(BaseCommand):
-    help = 'Downloads Kobo images and renames them to REDCap Record IDs'
+    help = 'Downloads only the 90 mapped Kobo images as <redcap_id>.jpg into media/stall_photos and media/license_photos'
 
     def handle(self, *args, **kwargs):
         base_dir = os.path.join(settings.BASE_DIR, 'media')
@@ -16,7 +15,7 @@ class Command(BaseCommand):
         os.makedirs(stall_dir, exist_ok=True)
         os.makedirs(license_dir, exist_ok=True)
 
-        # 🔥 1. The exact Kobo X1 IDs in the order they were imported into REDCap
+        # 1. Exact Kobo X1 IDs
         kobo_x1_ids = [
             "GHMC-WM-2731744", "GHMC-WM-7743856", "GHMC-WM-9728355", "GHMC-WM-0540248", "GHMC-WM-2483475",
             "GHMC-WM-2798677", "GHMC-WM-6786694", "GHMC-WM-6287668", "GHMC-WM-9144129", "GHMC-WM-9595342",
@@ -39,7 +38,7 @@ class Command(BaseCommand):
             "GHMC-WM-9907076"
         ]
 
-        # 🔥 2. The respective REDCap Record IDs in the exact sequence
+        # 2. Corresponding REDCap Record IDs
         redcap_ids = [
             "1", "2", "3", "4", "45", "46", "47", "48", "49", "50", "51", "52", "53", "54", "55",
             "56", "57", "58", "59", "384", "385", "410", "418", "419", "420", "494", "495", "453",
@@ -51,11 +50,10 @@ class Command(BaseCommand):
             "615", "616", "617"
         ]
 
-        # 🔥 3. Create the mapping dictionary: { "GHMC-WM-2731744": "1", ... }
         kobo_to_redcap = dict(zip(kobo_x1_ids, redcap_ids))
         target_x1_set = set(kobo_x1_ids)
 
-        # 🔥 4. Hardcoded Kobo API credentials (corrected UID from URL)
+        # 3. Kobo API credentials
         kobo_token = "490e1541a2696c836d8a6a5c68aee756ad7a3e20"
         kobo_uid = "aQRLoeLb7KzfKuub26mtmu"
         kobo_url = "https://kf.kobotoolbox.org"
@@ -68,7 +66,7 @@ class Command(BaseCommand):
         while next_url:
             resp = requests.get(next_url, headers=headers, timeout=60)
             if resp.status_code != 200:
-                self.stdout.write(self.style.ERROR(f"Kobo API error {resp.status_code}: {resp.text[:300]}"))
+                self.stdout.write(self.style.ERROR(f"Kobo API error {resp.status_code}: {resp.text[:200]}"))
                 return
             payload = resp.json()
             submissions.extend(payload.get('results', []))
@@ -78,7 +76,6 @@ class Command(BaseCommand):
         download_count = 0
 
         for sub in submissions:
-            # Check Kobo keys (X1 / x1)
             kobo_id_val = sub.get('X1') or sub.get('x1')
             if isinstance(kobo_id_val, list) and kobo_id_val:
                 kobo_id_val = kobo_id_val[0]
@@ -107,31 +104,34 @@ class Command(BaseCommand):
                 if download_url.startswith('/'):
                     download_url = f"{kobo_url}{download_url}"
 
-                file_ext = os.path.splitext(os.path.basename(filename))[1] or '.jpg'
-                new_filename = f"{redcap_id}{file_ext}"
+                # Always save as <redcap_id>.jpg (no extra files)
+                new_filename = f"{redcap_id}.jpg"
 
-                target_path = None
-                if 'site_photo' in q_xpath or 'photo' in q_xpath or 'x19' in q_xpath:
-                    target_path = os.path.join(stall_dir, new_filename)
-                elif 'license' in q_xpath or 'x11a' in q_xpath:
+                # Route license FIRST (fixes the double-download issue)
+                if 'license' in q_xpath or 'x11a' in q_xpath:
                     target_path = os.path.join(license_dir, new_filename)
+                elif 'site_photo' in q_xpath or 'x19' in q_xpath or 'photo' in q_xpath:
+                    target_path = os.path.join(stall_dir, new_filename)
+                else:
+                    continue
 
-                if target_path and not os.path.exists(target_path):
-                    self.stdout.write(f"Downloading {new_filename} (Kobo ID: {kobo_id_val})...")
-                    try:
-                        response = requests.get(download_url, headers=headers, stream=True, timeout=30)
-                        if response.status_code != 200:
-                            response = requests.get(download_url, stream=True, timeout=30)
+                if os.path.exists(target_path):
+                    continue
 
-                        if response.status_code == 200:
-                            with open(target_path, 'wb') as f:
-                                for chunk in response.iter_content(chunk_size=8192):
-                                    f.write(chunk)
-                            download_count += 1
-                        else:
-                            self.stdout.write(
-                                self.style.WARNING(f"Failed {new_filename}: HTTP {response.status_code}"))
-                    except Exception as e:
-                        self.stdout.write(self.style.ERROR(f"Error {new_filename}: {e}"))
+                self.stdout.write(f"Downloading {new_filename} (Kobo ID: {kobo_id_val}, q: {q_xpath})...")
+                try:
+                    response = requests.get(download_url, headers=headers, stream=True, timeout=30)
+                    if response.status_code != 200:
+                        response = requests.get(download_url, stream=True, timeout=30)
 
-        self.stdout.write(self.style.SUCCESS(f"Successfully downloaded and renamed {download_count} images."))
+                    if response.status_code == 200:
+                        with open(target_path, 'wb') as f:
+                            for chunk in response.iter_content(chunk_size=8192):
+                                f.write(chunk)
+                        download_count += 1
+                    else:
+                        self.stdout.write(self.style.WARNING(f"Failed {new_filename}: HTTP {response.status_code}"))
+                except Exception as e:
+                    self.stdout.write(self.style.ERROR(f"Error {new_filename}: {e}"))
+
+        self.stdout.write(self.style.SUCCESS(f"Successfully downloaded {download_count} images."))

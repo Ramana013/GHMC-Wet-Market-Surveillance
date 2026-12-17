@@ -2,14 +2,13 @@ import pandas as pd
 from rest_framework import generics
 from rest_framework.views import APIView
 from rest_framework.parsers import MultiPartParser, FormParser
-from .models import KoboSubmission, TargetShop
+from .models import KoboSubmission, TargetShop, SupervisorActionLog
 from .serializers import KoboSubmissionSerializer, TargetShopSerializer
 import re
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 from datetime import datetime, date
 from django.utils.dateparse import parse_datetime, parse_date
-from django.conf import settings
 from django.http import FileResponse, Http404, HttpResponse
 import requests
 from django.utils import timezone
@@ -20,7 +19,6 @@ import json
 import os
 import glob
 import threading
-from .models import KoboSubmission, UserProfile
 from .serializers import KoboSubmissionSerializer
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
@@ -31,10 +29,9 @@ from rest_framework.response import Response
 from rest_framework.authtoken.views import ObtainAuthToken
 from rest_framework.authtoken.models import Token
 from .models import UserProfile
-from django.db import transaction
 from django.conf import settings
-from django.core.mail import send_mail
 from django.http import StreamingHttpResponse
+from django.db import transaction
 
 EMAIL_REGEX = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
 
@@ -70,6 +67,7 @@ def send_email_async(subject, message, recipient_list):
                 print(f"[EMAIL] Brevo request failed: {e}")
 
     threading.Thread(target=_send).start()
+
 
 # --- 1. AUTHENTICATION (LOGIN) ---
 @method_decorator(csrf_exempt, name='dispatch')
@@ -136,28 +134,39 @@ def register_user(request):
             profile.is_approved = False  # Pending by default
             profile.save()
 
-        # --- Dynamically Notify All Approved Managers / Superusers by Email ---
+        # --- Notify ONLY Admins (superusers) about new registration requests ---
         try:
-            manager_emails = set()
+            admin_emails = set()
 
-            # 1. All approved users with role = 'MANAGER'
-            manager_profiles = UserProfile.objects.filter(
-                role='MANAGER', is_approved=True
-            ).select_related('user')
-            for mp in manager_profiles:
-                if mp.user.email and '@' in mp.user.email:
-                    manager_emails.add(mp.user.email.strip())
-
-            # 2. All Django superusers
             superusers = User.objects.filter(is_superuser=True, is_active=True)
             for su in superusers:
                 if su.email and '@' in su.email:
-                    manager_emails.add(su.email.strip())
+                    admin_emails.add(su.email.strip())
 
-            # 3. Optional fallback from settings
+            # Optional fallback from settings
             fallback_email = getattr(settings, 'FALLBACK_MANAGER_EMAIL', '')
             if fallback_email and '@' in fallback_email:
-                manager_emails.add(fallback_email.strip())
+                admin_emails.add(fallback_email.strip())
+
+            reg_time_str = timezone.localtime(registered_at).strftime('%d-%m-%Y %H:%M:%S')
+
+            if admin_emails:
+                subject = "GHMC Dashboard Registration Request"
+                message = (
+                    f"Hello Admin,\n\n"
+                    f"A new user has requested access to the GHMC Dashboard (Project Soham).\n\n"
+                    f"--- Registration Details ---\n"
+                    f"Username:      {username}\n"
+                    f"Display Name:  {display_name}\n"
+                    f"Email:         {email}\n"
+                    f"Role:          {role}\n"
+                    f"Registered At: {reg_time_str}\n"
+                    f"----------------------------\n\n"
+                    f"Please log in to the dashboard (User Approvals tab) to Approve or Reject this request."
+                )
+                send_email_async(subject, message, list(admin_emails))
+        except Exception as email_err:
+            print(f"Admin notification email error: {email_err}")
 
             reg_time_str = timezone.localtime(registered_at).strftime('%d-%m-%Y %H:%M:%S')
 
@@ -792,6 +801,116 @@ def ray_casting(lon, lat, poly_coords):
     return inside
 
 
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def send_sync_notifications(request):
+    # Optional: restrict to Admin/Manager or allow anyone
+    if not request.user.is_superuser and getattr(getattr(request.user, 'userprofile', None), 'role', '') != 'MANAGER':
+        return Response({'error': 'Manager or Admin access only.'}, status=403)
+
+    unnotified = KoboSubmission.objects.filter(notified=False)
+    sent_count = 0
+    skipped_count = 0
+
+    # Load geojson once for zone/circle/ward resolution
+    geojson_paths = [
+        os.path.join(settings.BASE_DIR, 'media', 'ghmc-wards.geojson'),
+        os.path.join(settings.BASE_DIR, 'ghmc-wards.geojson'),
+        os.path.join(settings.BASE_DIR, 'ghmc-frontend', 'public', 'ghmc-wards.geojson'),
+    ]
+    wards_data = None
+    for path in geojson_paths:
+        if os.path.exists(path):
+            with open(path, 'r', encoding='utf-8') as f:
+                wards_data = json.load(f)
+            break
+
+    for sub in unnotified:
+        x2 = str(sub.enumerator_id or '').strip()
+        x3 = str(sub.zonal_officer or '').strip()
+        enumerator_name = ENUMERATOR_CODES_INV.get(x2, '')
+        supervisor_name = ZONAL_OFFICER_CODES_INV.get(x3, '')
+
+        # Resolve Zone / Circle / Ward same as dashboard
+        zone, ward, circle = "N/A", "N/A", "N/A"
+        raw = sub.raw_data or {}
+        try:
+            lat = sub.latitude or (float(raw.get('x18_latitude')) if raw.get('x18_latitude') else None)
+            lon = sub.longitude or (float(raw.get('x18_longitude')) if raw.get('x18_longitude') else None)
+            if lat and lon and wards_data:
+                z, w, c = get_admin_details_py(lat, lon, wards_data)
+                if z and z != "N/A":
+                    zone, ward, circle = z, w, c
+            if zone == "N/A":
+                z = raw.get('x6') or raw.get('X6')
+                w = raw.get('x8') or raw.get('X8')
+                c = raw.get('x7') or raw.get('X7')
+                if z or w or c:
+                    zone, ward, circle = z or "N/A", w or "N/A", c or "N/A"
+            if zone == "N/A" and sub.shop_name:
+                s_name = sub.shop_name.lower().strip()
+                for t in TargetShop.objects.all():
+                    t_name = (t.shop_name or "").lower().strip()
+                    if t_name and s_name and (t_name in s_name or s_name in t_name):
+                        zone = t.zone or "N/A"
+                        circle = t.circle or "N/A"
+                        ward = t.ward_name or t.ward_no or "N/A"
+                        break
+            if zone == "Airport":
+                zone = "Shamshabad"
+        except Exception:
+            pass
+
+        # Find profiles (case-insensitive so no mismatch)
+        enumerator_profile = UserProfile.objects.filter(
+            display_name__iexact=enumerator_name
+        ).select_related('user').first() if enumerator_name else None
+
+        supervisor_profile = UserProfile.objects.filter(
+            display_name__iexact=supervisor_name
+        ).select_related('user').first() if supervisor_name else None
+
+        email_recipients = set()
+        for prof in [enumerator_profile, supervisor_profile]:
+            if prof and prof.user.email and '@' in prof.user.email:
+                email_recipients.add(prof.user.email.strip())
+
+        if not email_recipients:
+            skipped_count += 1
+            continue
+
+        if sub.submission_time:
+            synced_at_str = timezone.localtime(sub.submission_time).strftime('%d-%m-%Y %H:%M:%S')
+        else:
+            synced_at_str = "N/A"
+
+        subject = f"GHMC Wet Market Survey – Record Synced – {enumerator_name or 'N/A'}"
+        body = (
+            f"GHMC Wet Market Survey – Record Synced\n\n"
+            f"Record ID:      {sub.kobo_id}\n"
+            f"Stall ID:       {sub.stall_id or 'N/A'}\n"
+            f"Shop Name:      {sub.shop_name or 'N/A'}\n"
+            f"Owner Mobile:   {sub.owner_mobile or 'N/A'}\n"
+            f"Enumerator:     {enumerator_name or 'N/A'}\n"
+            f"Supervisor:     {supervisor_name or 'N/A'}\n"
+            f"Zone:           {zone}\n"
+            f"Circle:         {circle}\n"
+            f"Ward:           {ward}\n"
+            f"Synced At:      {synced_at_str}\n"
+        )
+
+        send_email_async(subject, body, list(email_recipients))
+        sub.notified = True
+        sub.save(update_fields=['notified'])
+        sent_count += 1
+
+    return Response({
+        'status': 'success',
+        'emails_sent_for_records': sent_count,
+        'skipped_no_email': skipped_count
+    })
+
 def get_admin_details_py(lat, lon, wards_data):
     if not lat or not lon or not wards_data or 'features' not in wards_data:
         return "N/A", "N/A", "N/A"
@@ -875,7 +994,6 @@ def update_target_shops_status():
 # ==========================================
 # API & SYNC VIEWS
 # ==========================================
-from django.db import transaction
 
 
 def download_redcap_images(request):
@@ -1403,15 +1521,65 @@ def redcap_trigger(request):
             return JsonResponse({"status": "ignored", "reason": "record not found in REDCap"}, status=200)
 
         rec = records[0]
-        x1  = str(rec.get('x1', '')).strip()
-        x2  = str(rec.get('x2', '')).strip()
-        x3  = str(rec.get('x3', '')).strip()
+        x1 = str(rec.get('x1', '')).strip()
+        x2 = str(rec.get('x2', '')).strip()
+        x3 = str(rec.get('x3', '')).strip()
         x10 = str(rec.get('x10', '')).strip()
         x13 = str(rec.get('x13', '')).strip()
+
+        # --- Resolve Zone / Circle / Ward (same logic as dashboard) ---
+        zone, ward, circle = "N/A", "N/A", "N/A"
+        try:
+            lat_str = rec.get('x18_latitude')
+            lon_str = rec.get('x18_longitude')
+            lat = float(lat_str) if lat_str else None
+            lon = float(lon_str) if lon_str else None
+
+            if lat and lon:
+                geojson_paths = [
+                    os.path.join(settings.BASE_DIR, 'media', 'ghmc-wards.geojson'),
+                    os.path.join(settings.BASE_DIR, 'ghmc-wards.geojson'),
+                    os.path.join(settings.BASE_DIR, 'ghmc-frontend', 'public', 'ghmc-wards.geojson'),
+                ]
+                wards_data = None
+                for path in geojson_paths:
+                    if os.path.exists(path):
+                        with open(path, 'r', encoding='utf-8') as f:
+                            wards_data = json.load(f)
+                        break
+                if wards_data:
+                    z, w, c = get_admin_details_py(lat, lon, wards_data)
+                    if z and z != "N/A":
+                        zone, ward, circle = z, w, c
+
+            # Fallback to REDCap x6/x7/x8 fields
+            if zone == "N/A":
+                z = rec.get('x6') or rec.get('X6')
+                w = rec.get('x8') or rec.get('X8')
+                c = rec.get('x7') or rec.get('X7')
+                if z or w or c:
+                    zone, ward, circle = z or "N/A", w or "N/A", c or "N/A"
+
+            # Fallback to TargetShop by shop name
+            if zone == "N/A" and x10:
+                s_name = x10.lower().strip()
+                for t in TargetShop.objects.all():
+                    t_name = (t.shop_name or "").lower().strip()
+                    if t_name and s_name and (t_name in s_name or s_name in t_name):
+                        zone = t.zone or "N/A"
+                        circle = t.circle or "N/A"
+                        ward = t.ward_name or t.ward_no or "N/A"
+                        break
+
+            if zone == "Airport":
+                zone = "Shamshabad"
+        except Exception as e:
+            print(f"[REDCAP TRIGGER] Zone calculation error: {e}")
 
         enumerator_name = ENUMERATOR_CODES_INV.get(x2, '')
         supervisor_name = ZONAL_OFFICER_CODES_INV.get(x3, '')
 
+        # --- Resolve Enumerator and Supervisor profiles ---
         enumerator_profile = None
         if enumerator_name:
             enumerator_profile = UserProfile.objects.filter(
@@ -1424,8 +1592,14 @@ def redcap_trigger(request):
                 display_name=supervisor_name
             ).select_related('user').first()
 
-        now_str = timezone.localtime(timezone.now()).strftime('%d-%m-%Y %H:%M:%S')
-        subject = "GHMC Wet Market Survey – Record Synced"
+        sub_time_str = rec.get('x4') or rec.get('assessment_end_time') or rec.get('_submission_time')
+        # Try KoboSubmission lookup first
+        existing_sub = KoboSubmission.objects.filter(kobo_id=record_id).first()
+        if existing_sub and existing_sub.submission_time:
+            synced_at_str = timezone.localtime(existing_sub.submission_time).strftime('%d-%m-%Y %H:%M:%S')
+        else:
+            synced_at_str = timezone.localtime(timezone.now()).strftime('%d-%m-%Y %H:%M:%S')
+        subject = f"GHMC Wet Market Survey – Record Synced – {enumerator_name or 'N/A'}"
         body = (
             f"GHMC Wet Market Survey – Record Synced\n\n"
             f"Record ID:      {record_id}\n"
@@ -1434,6 +1608,9 @@ def redcap_trigger(request):
             f"Owner Mobile:   {x13}\n"
             f"Enumerator:     {enumerator_name or 'N/A'}\n"
             f"Supervisor:     {supervisor_name or 'N/A'}\n"
+            f"Zone:           {zone}\n"
+            f"Circle:         {circle}\n"
+            f"Ward:           {ward}\n"
             f"Synced At:      {now_str}\n"
         )
 
@@ -1451,7 +1628,6 @@ def redcap_trigger(request):
     except Exception as e:
         print(f"[REDCAP TRIGGER] Error: {e}")
         return JsonResponse({"status": "error", "reason": str(e)}, status=200)
-
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
@@ -1607,6 +1783,17 @@ def admin_update_user(request, profile_id):
     return Response({'status': 'updated', 'id': profile.id, 'message': 'User updated successfully.'})
 
 
+
+def _is_supervisor_or_admin(user):
+    if user.is_superuser:
+        return True
+    profile = getattr(user, 'userprofile', None)
+    return profile is not None and profile.role in ['SUPERVISOR', 'MANAGER']
+
+def _is_supervisor(user):
+    profile = getattr(user, 'userprofile', None)
+    return profile is not None and profile.role == 'SUPERVISOR'
+
 @api_view(['DELETE'])
 @permission_classes([IsAuthenticated])
 def admin_delete_user(request, profile_id):
@@ -1626,3 +1813,494 @@ def admin_delete_user(request, profile_id):
     profile.user.delete()  # cascades to profile
 
     return Response({'status': 'deleted', 'username': username, 'message': f'User {username} deleted successfully.'})
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def supervisor_delete_submission(request, record_id):
+    """
+    Supervisor-only. Deletes record in REDCap AND soft-deletes locally.
+    """
+    if not _is_supervisor(request.user):
+        return Response({"error": "Supervisor access only."}, status=403)
+
+    try:
+        sub = KoboSubmission.objects.get(kobo_id=record_id)
+    except KoboSubmission.DoesNotExist:
+        return Response({"error": "Record not found."}, status=404)
+
+    old_status = sub.status
+
+    # --- Delete from REDCap ---
+    redcap_url = getattr(settings, "REDCAP_API_URL", "")
+    redcap_token = getattr(settings, "REDCAP_API_TOKEN", "")
+    redcap_error = None
+
+    if redcap_url and redcap_token:
+        try:
+            resp = requests.post(redcap_url, data={
+                "token": redcap_token,
+                "action": "delete",
+                "content": "record",
+                "format": "json",
+                "returnFormat": "json",
+                "records[0]": str(record_id),
+            }, timeout=30)
+            print(f"[REDCAP DELETE] record={record_id} status={resp.status_code} body={resp.text[:200]}")
+            if resp.status_code != 200 or "error" in resp.text.lower():
+                redcap_error = resp.text
+        except Exception as e:
+            redcap_error = str(e)
+            print(f"[REDCAP DELETE] Exception: {e}")
+
+    # --- Soft-delete locally ---
+    sub.is_deleted = True
+    sub.status = "deleted"
+    sub.save()
+
+    # --- Audit log ---
+    try:
+        profile = getattr(request.user, "userprofile", None)
+        SupervisorActionLog.objects.create(
+            record=sub,
+            supervisor=profile,
+            action_type="delete",
+            old_status=old_status,
+            new_status="deleted",
+        )
+    except Exception as e:
+        print(f"[AUDIT LOG] Failed: {e}")
+
+    out = {"status": "deleted", "record_id": record_id}
+    if redcap_error:
+        out["redcap_warning"] = redcap_error
+    return Response(out)
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def admin_supervisor_progress(request):
+    if not request.user.is_superuser:
+        return Response({'error': 'Admin access only.'}, status=403)
+
+    from django.db.models import Count
+    from collections import defaultdict
+
+    status_counts = dict(
+        KoboSubmission.objects.values_list('status').annotate(count=Count('id'))
+    )
+    total_edits = SupervisorActionLog.objects.filter(action_type='edit').count()
+    total_status_changes = SupervisorActionLog.objects.filter(action_type='status_change').count()
+    total_deletes = SupervisorActionLog.objects.filter(action_type='delete').count()
+
+    field_edit_counts = {}
+    for log in SupervisorActionLog.objects.filter(action_type='edit'):
+        for field in (log.fields_changed or {}).keys():
+            field_edit_counts[field] = field_edit_counts.get(field, 0) + 1
+
+    sup_map = defaultdict(lambda: {'edits': 0, 'status_changes': 0, 'deletes': 0, 'name': ''})
+    for log in SupervisorActionLog.objects.select_related('supervisor__user'):
+        key = log.supervisor_id
+        name = (log.supervisor.display_name if log.supervisor else 'Unknown')
+        sup_map[key]['name'] = name
+        if log.action_type == 'edit':
+            sup_map[key]['edits'] += 1
+        elif log.action_type == 'status_change':
+            sup_map[key]['status_changes'] += 1
+        elif log.action_type == 'delete':
+            sup_map[key]['deletes'] += 1
+
+    # Detailed activity logs (latest 200), timestamp converted to IST
+    logs = []
+    for log in SupervisorActionLog.objects.select_related(
+        'record', 'supervisor__user'
+    ).order_by('-timestamp')[:200]:
+        ts = getattr(log, 'timestamp', None)
+        ist_time = timezone.localtime(ts).strftime('%d-%m-%Y %H:%M:%S IST') if ts else '—'
+        logs.append({
+            'id': log.id,
+            'record_id': log.record.kobo_id if log.record else '',
+            'shop_name': log.record.shop_name if log.record else '',
+            'supervisor': log.supervisor.display_name if log.supervisor else 'Unknown',
+            'action_type': log.action_type,
+            'old_status': log.old_status or '',
+            'new_status': log.new_status or '',
+            'fields_changed': log.fields_changed or {},
+            'timestamp_ist': ist_time,
+        })
+
+    return Response({
+        'status_counts': status_counts,
+        'total_edits': total_edits,
+        'total_status_changes': total_status_changes,
+        'total_deletes': total_deletes,
+        'field_edit_counts': field_edit_counts,
+        'supervisor_stats': list(sup_map.values()),
+        'logs': logs,
+    })
+
+
+
+@api_view(['PUT', 'PATCH'])
+@permission_classes([IsAuthenticated])
+def supervisor_update_submission(request, record_id):
+    if not _is_supervisor(request.user):
+        return Response({'error': 'Supervisor access only.'}, status=403)
+
+    try:
+        sub = KoboSubmission.objects.get(kobo_id=record_id)
+    except KoboSubmission.DoesNotExist:
+        return Response({'error': 'Record not found.'}, status=404)
+
+    data = request.data
+    old_status = sub.status
+    fields_changed = {}
+
+    # Update editable fields
+    editable_fields = [
+        'shop_name', 'owner_name', 'owner_mobile', 'shop_address',
+        'risk_level', 'zonal_officer', 'enumerator_id', 'date_of_assessment'
+    ]
+    for field in editable_fields:
+        if field in data:
+            old_val = getattr(sub, field, None)
+            new_val = data[field]
+            if str(old_val) != str(new_val):
+                fields_changed[field] = {'old': str(old_val), 'new': str(new_val)}
+                setattr(sub, field, new_val)
+
+    # Update status
+    new_status = data.get('status')
+    if new_status and new_status != old_status:
+        sub.status = new_status
+        if new_status == 'deleted':
+            sub.is_deleted = True
+
+    sub.save()
+
+    # Log the action
+    profile = getattr(request.user, 'userprofile', None)
+    SupervisorActionLog.objects.create(
+        record=sub,
+        supervisor=profile,
+        action_type='edit' if fields_changed else 'status_change',
+        fields_changed=fields_changed,
+        old_status=old_status,
+        new_status=sub.status,
+    )
+
+    # Sync updated field values to REDCap main server
+    redcap_url = getattr(settings, 'REDCAP_API_URL', '')
+    redcap_token = getattr(settings, 'REDCAP_API_TOKEN', '')
+    redcap_fields = {
+        'x10': sub.shop_name,
+        'x12': sub.owner_name,
+        'x13': sub.owner_mobile,
+        'x16': sub.shop_address,
+        'final_class': sub.risk_level,
+        'x3': sub.zonal_officer,
+        'x2': sub.enumerator_id,
+    }
+    if redcap_url and redcap_token:
+        payload = {
+            'token': redcap_token,
+            'content': 'record',
+            'action': 'import',
+            'format': 'json',
+            'type': 'flat',
+            'overwriteBehavior': 'overwrite',
+            'returnContent': 'count',
+            'data': json.dumps([{
+                'record_id': record_id,
+                **redcap_fields
+            }])
+        }
+        try:
+            requests.post(redcap_url, data=payload, timeout=30)
+        except Exception as e:
+            print(f"[REDCAP UPDATE] Error syncing record {record_id}: {e}")
+
+    return Response({'status': 'updated', 'record_id': record_id, 'message': 'Record updated.'})
+
+# ==========================================
+# REDCAP EDIT HELPERS
+# ==========================================
+
+_FIELD_LABEL_TO_CODE = {}
+for _f, _m in FIELD_CHOICES.items():
+    _FIELD_LABEL_TO_CODE[_f] = {}
+    for _code, _label in _m.items():
+        _FIELD_LABEL_TO_CODE[_f][_label.strip().lower()] = _code
+
+# Manually map final_class (not in FIELD_CHOICES) so "Very High" -> code
+_FIELD_LABEL_TO_CODE["final_class"] = {
+    "low": "1",
+    "moderate": "2",
+    "high": "3",
+    "very high": "4",
+}
+
+
+def _label_to_code(field_key, value):
+    if value is None:
+        return None
+    s = str(value).strip()
+    if s == "":
+        return ""
+
+    mapping = _FIELD_LABEL_TO_CODE.get(field_key)
+    if not mapping:
+        return s
+
+    # Already a code?
+    if field_key in FIELD_CHOICES and s in FIELD_CHOICES[field_key]:
+        return s
+    if field_key == "final_class" and s in ("1", "2", "3", "4"):
+        return s
+
+    # Exact label match
+    code = mapping.get(s.lower())
+    if code is not None:
+        return code
+
+    # Partial match fallback
+    for lbl, c in mapping.items():
+        if s.lower() in lbl or lbl in s.lower():
+            return c
+
+    return s
+
+
+import time
+
+_REDCAP_METADATA_CACHE = {"data": None, "ts": 0}
+_REDCAP_METADATA_TTL = 3600  # 1 hour
+
+def _get_redcap_metadata():
+    """Fetch REDCap data dictionary and cache for 1 hour."""
+    now = time.time()
+    if _REDCAP_METADATA_CACHE["data"] and (now - _REDCAP_METADATA_CACHE["ts"] < _REDCAP_METADATA_TTL):
+        return _REDCAP_METADATA_CACHE["data"]
+
+    url = getattr(settings, "REDCAP_API_URL", "")
+    token = getattr(settings, "REDCAP_API_TOKEN", "")
+    if not url or not token:
+        return None
+
+    try:
+        resp = requests.post(url, data={
+            "token": token,
+            "content": "metadata",
+            "format": "json",
+            "returnFormat": "json",
+        }, timeout=30)
+        if resp.status_code == 200:
+            data = resp.json()
+            if isinstance(data, list):
+                _REDCAP_METADATA_CACHE["data"] = data
+                _REDCAP_METADATA_CACHE["ts"] = now
+                return data
+    except Exception as e:
+        print(f"[REDCAP METADATA] Error: {e}")
+    return None
+
+
+def _build_redcap_import_payload(raw_payload):
+    metadata = _get_redcap_metadata()
+
+    # Fallback list if REDCap metadata failed to fetch
+    # Includes known calculated/non-importable/different-instrument fields
+    FALLBACK_SKIP = {
+        "record_id", "status", "_status", "is_deleted",
+        "x13_mobile_no", "x15_mobile_no",
+        "a11", "a13", "a12", "m1", "a8", "b2", "j1", "a2", "a4", "d2",
+        "wri", "overall_pct", "base_class", "class_step", "final_class",
+        "action_priority", "flag_count",
+    }
+
+    if metadata and isinstance(metadata, list):
+        # Only real importable fields (skip calc, descriptive, file, signature)
+        field_map = {
+            f["field_name"]: f
+            for f in metadata
+            if f.get("field_type") not in ("calc", "descriptive", "file", "signature")
+        }
+        allowed = set(field_map.keys())
+    else:
+        allowed = None
+        print("[REDCAP METADATA] Failed to fetch metadata, using fallback skip list")
+
+    # Always skip local workflow / derived fields
+    SKIP_LOCAL = {
+        "record_id", "status", "_status", "is_deleted",
+        "wri", "overall_pct", "base_class", "class_step", "final_class",
+        "action_priority", "flag_count",
+    }
+    CALC_PREFIXES = ("score_", "pts_", "max_", "pct_", "risk_level_", "rf")
+
+    out = {}
+    for key, value in raw_payload.items():
+        if key.startswith("_"):
+            continue
+        if key in SKIP_LOCAL:
+            continue
+        if key in FALLBACK_SKIP:
+            continue
+        if key.startswith(CALC_PREFIXES):
+            continue
+        if allowed is not None and key not in allowed:
+            print(f"[REDCAP SKIP] {key} not in REDCap metadata")
+            continue
+
+        # Checkbox sub-fields
+        if "___" in key:
+            out[key] = "1" if str(value).strip() in ("1", "true", "True", "Yes", "yes") else "0"
+            continue
+
+        # Choice fields
+        if key in FIELD_CHOICES:
+            code = _label_to_code(key, value)
+            if code != "" and code is not None:
+                out[key] = code
+            continue
+
+        # Regular fields
+        if value is not None:
+            out[key] = str(value) if str(value).strip() != "" else ""
+
+    return out
+
+
+@api_view(["PUT", "PATCH", "POST"])
+@permission_classes([IsAuthenticated])
+def update_record(request, record_id):
+    print(f"[UPDATE_RECORD CALLED] record_id={record_id} fields={len(request.data or {})}")
+    if not _is_supervisor(request.user):
+        return Response({"error": "Only supervisors can edit records."}, status=403)
+
+    try:
+        obj = KoboSubmission.objects.get(kobo_id=record_id)
+    except KoboSubmission.DoesNotExist:
+        return Response({"error": "Record not found"}, status=404)
+
+    data = request.data or {}
+    if not isinstance(data, dict):
+        return Response({"error": "Body must be JSON object"}, status=400)
+
+    old_status = obj.status
+
+    # 1. Build REDCap payload
+    redcap_fields = _build_redcap_import_payload(data)
+
+    # 2. Push to REDCap
+    redcap_url = getattr(settings, "REDCAP_API_URL", "")
+    redcap_token = getattr(settings, "REDCAP_API_TOKEN", "")
+    redcap_error = None
+
+    if redcap_url and redcap_token and redcap_fields:
+        try:
+            payload = {
+                "token": redcap_token,
+                "content": "record",
+                "action": "import",
+                "format": "json",
+                "type": "flat",
+                "overwriteBehavior": "overwrite",
+                "returnContent": "count",
+                "returnFormat": "json",
+                "data": json.dumps([{"record_id": str(record_id), **redcap_fields}]),
+            }
+            resp = requests.post(redcap_url, data=payload, timeout=30)
+            print(f"[REDCAP UPDATE] record={record_id} fields={len(redcap_fields)} status={resp.status_code} body={resp.text[:200]}")
+            if resp.status_code != 200 or "error" in resp.text.lower():
+                redcap_error = resp.text
+        except Exception as e:
+            redcap_error = str(e)
+            print(f"[REDCAP UPDATE] Exception: {e}")
+
+    # 3. Save editable fields to local raw_data (never overwrite calculated fields)
+    CALC_SKIP = {
+        "wri", "overall_pct", "base_class", "class_step", "final_class",
+        "action_priority", "flag_count", "record_id", "x19", "x11a",
+    }
+    CALC_PREFIXES = ("score_", "pts_", "max_", "pct_", "risk_level_", "rf")
+
+    raw_data = obj.raw_data or {}
+    fields_changed = {}
+
+    for key, value in data.items():
+        if key.startswith("_"):
+            continue
+        if key in CALC_SKIP or any(key.startswith(p) for p in CALC_PREFIXES):
+            continue
+
+        stored = redcap_fields[key] if key in redcap_fields else value
+        old_val = raw_data.get(key)
+        if str(old_val) != str(stored):
+            fields_changed[key] = {"old": str(old_val), "new": str(stored)}
+        raw_data[key] = stored
+
+    # 4. Mirror top-level model columns (use code/converted value for risk_level consistency)
+    top_map = {
+        "x1": "stall_id",
+        "x2": "enumerator_id",
+        "x3": "zonal_officer",
+        "x4": "date_of_assessment",
+        "x10": "shop_name",
+        "x12": "owner_name",
+        "x13": "owner_mobile",
+        "x16": "shop_address",
+        "x18_latitude": "latitude",
+        "x18_longitude": "longitude",
+        "final_class": "risk_level",
+    }
+    for src, dst in top_map.items():
+        if src in data:
+            val = data[src]
+            if dst == "date_of_assessment" and val:
+                parsed = parse_date(str(val))
+                if parsed:
+                    setattr(obj, dst, parsed)
+            elif dst in ("latitude", "longitude"):
+                if val not in (None, ""):
+                    try:
+                        setattr(obj, dst, float(val))
+                    except (ValueError, TypeError):
+                        pass
+            else:
+                # Keep the raw label for display (getReadableValue handles codes/labels),
+                # or store converted code if you want strict consistency:
+                setattr(obj, dst, str(val) if val is not None else "")
+
+    # 5. Status (local dashboard only — never sent to REDCap)
+    new_status = data.get("status") or data.get("_status")
+    if new_status:
+        obj.status = new_status
+        if new_status == "deleted":
+            obj.is_deleted = True
+        if new_status != old_status:
+            fields_changed["status"] = {"old": old_status, "new": new_status}
+
+    obj.raw_data = raw_data
+    obj.save()
+
+    # 6. Audit log
+    try:
+        profile = getattr(request.user, "userprofile", None)
+        SupervisorActionLog.objects.create(
+            record=obj,
+            supervisor=profile,
+            action_type="edit" if fields_changed else "status_change",
+            fields_changed=fields_changed,
+            old_status=old_status,
+            new_status=obj.status,
+        )
+    except Exception as e:
+        print(f"[AUDIT LOG] Failed: {e}")
+
+    return Response({
+        "status": "success" if not redcap_error else "partial",
+        "record_id": record_id,
+        "fields_updated": len(fields_changed),
+        "redcap_warning": redcap_error,
+    })
+
+

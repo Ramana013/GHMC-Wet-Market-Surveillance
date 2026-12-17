@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import axios from 'axios';
 
 const theme = {
@@ -14,6 +14,25 @@ const ROLE_GROUPS = [
   { key: 'ENUMERATOR', label: 'Enumerators' },
 ];
 
+// Parse IST string "DD-MM-YYYY HH:MM:SS IST" to a comparable timestamp
+const parseIST = (str) => {
+  if (!str) return 0;
+  const m = String(str).match(/^(\d{2})-(\d{2})-(\d{4})\s+(\d{2}):(\d{2}):(\d{2})/);
+  if (!m) return 0;
+  const [, dd, mm, yyyy, hh, mi, ss] = m;
+  // Build as IST date (UTC+5:30): subtract 5h30m from UTC representation
+  const utcMs = Date.UTC(+yyyy, +mm - 1, +dd, +hh, +mi, +ss) - (5 * 60 + 30) * 60 * 1000;
+  return utcMs;
+};
+
+const toISTDateOnly = (str) => {
+  if (!str) return '';
+  const m = String(str).match(/^(\d{2})-(\d{2})-(\d{4})/);
+  if (!m) return '';
+  const [, dd, mm, yyyy] = m;
+  return `${yyyy}-${mm}-${dd}`; // matches <input type="date"> value
+};
+
 function AdminTab() {
   const token = localStorage.getItem('authToken');
   const authConfig = { headers: { Authorization: `Token ${token}` } };
@@ -25,6 +44,13 @@ function AdminTab() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteErr, setDeleteErr] = useState('');
   const [showEditPassword, setShowEditPassword] = useState(false);
+  const [progress, setProgress] = useState(null);
+  const [progressLoading, setProgressLoading] = useState(true);
+
+  // Supervisor modal state
+  const [selectedSupervisor, setSelectedSupervisor] = useState(null);
+  const [supDateFrom, setSupDateFrom] = useState('');
+  const [supDateTo, setSupDateTo] = useState('');
 
   // Modals / states
   const [viewUser, setViewUser] = useState(null);
@@ -58,6 +84,13 @@ function AdminTab() {
   };
 
   useEffect(() => { fetchUsers(); }, []);
+
+  useEffect(() => {
+    setProgressLoading(true);
+    axios.get('/api/admin/supervisor-progress/', authConfig)
+      .then(res => { setProgress(res.data); setProgressLoading(false); })
+      .catch(() => setProgressLoading(false));
+  }, []);
 
   const openEdit = (u) => {
     setEditingUser(u);
@@ -99,20 +132,20 @@ function AdminTab() {
   };
 
   const confirmDeleteUser = (u) => {
-  setDeleteTarget(u);
-  setDeleteErr('');
-};
+    setDeleteTarget(u);
+    setDeleteErr('');
+  };
 
-const handleDeleteUser = async () => {
-  if (!deleteTarget) return;
-  try {
-    await axios.delete(`/api/admin/users/${deleteTarget.id}/delete/`, authConfig);
-    setDeleteTarget(null);
-    fetchUsers();
-  } catch (err) {
-    setDeleteErr(err.response?.data?.error || 'Failed to delete user.');
-  }
-};
+  const handleDeleteUser = async () => {
+    if (!deleteTarget) return;
+    try {
+      await axios.delete(`/api/admin/users/${deleteTarget.id}/delete/`, authConfig);
+      setDeleteTarget(null);
+      fetchUsers();
+    } catch (err) {
+      setDeleteErr(err.response?.data?.error || 'Failed to delete user.');
+    }
+  };
 
   const handleCreateAdmin = async (e) => {
     e.preventDefault();
@@ -145,7 +178,7 @@ const handleDeleteUser = async () => {
     }
   };
 
-    const grouped = ROLE_GROUPS.map(g => ({
+  const grouped = ROLE_GROUPS.map(g => ({
     ...g,
     users: users.filter(u => {
       if (g.key === 'ADMINS') {
@@ -154,6 +187,21 @@ const handleDeleteUser = async () => {
       return u.role === g.key && !u.is_superuser;
     }),
   }));
+
+  // Filtered logs for the selected supervisor (for the modal)
+  const supervisorLogs = useMemo(() => {
+    if (!progress || !progress.logs || !selectedSupervisor) return [];
+    const fromTs = supDateFrom ? parseIST(`${supDateFrom.split('-')[2]}-${supDateFrom.split('-')[1]}-${supDateFrom.split('-')[0]} 00:00:00 IST`) : null;
+    const toTs = supDateTo ? parseIST(`${supDateTo.split('-')[2]}-${supDateTo.split('-')[1]}-${supDateTo.split('-')[0]} 23:59:59 IST`) + 999 : null;
+
+    return progress.logs.filter(log => {
+      if (log.supervisor !== selectedSupervisor.name) return false;
+      const ts = parseIST(log.timestamp_ist);
+      if (fromTs !== null && ts < fromTs) return false;
+      if (toTs !== null && ts > toTs) return false;
+      return true;
+    });
+  }, [progress, selectedSupervisor, supDateFrom, supDateTo]);
 
   if (loading) return <div style={{ padding: '20px', color: theme.textMuted }}>Loading admin data...</div>;
   if (error) return <div style={{ padding: '20px', color: theme.danger }}>{error}</div>;
@@ -314,6 +362,233 @@ const handleDeleteUser = async () => {
         </div>
       ))}
 
+      {/* SUPERVISOR ACTIVITY LOG */}
+      <div style={{
+        backgroundColor: 'white',
+        borderRadius: '8px',
+        padding: isMobile ? '12px' : '16px',
+        marginBottom: '20px',
+        boxShadow: '0 1px 3px rgba(0,0,0,0.1)'
+      }}>
+        <h3 style={{
+          marginTop: 0, color: theme.navy,
+          fontSize: isMobile ? '15px' : '16px',
+          borderBottom: `2px solid ${theme.border}`,
+          paddingBottom: '8px'
+        }}>
+          Supervisor Activity
+        </h3>
+
+        {progressLoading ? (
+          <p style={{ color: theme.textMuted, fontSize: '13px' }}>Loading activity...</p>
+        ) : !progress ? (
+          <p style={{ color: theme.textMuted, fontSize: '13px' }}>No activity data available.</p>
+        ) : (
+          <>
+            {/* Summary cards */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginBottom: '16px' }}>
+              <div style={{ flex: '1 1 150px', padding: '10px 14px', backgroundColor: '#f8fafc', borderRadius: '6px', borderLeft: `4px solid ${theme.blue}` }}>
+                <div style={{ fontSize: '11px', color: theme.textMuted, fontWeight: 'bold' }}>Total Edits</div>
+                <div style={{ fontSize: '20px', fontWeight: 'bold', color: theme.navy }}>{progress.total_edits}</div>
+              </div>
+              <div style={{ flex: '1 1 150px', padding: '10px 14px', backgroundColor: '#f8fafc', borderRadius: '6px', borderLeft: `4px solid ${theme.warning}` }}>
+                <div style={{ fontSize: '11px', color: theme.textMuted, fontWeight: 'bold' }}>Status Changes</div>
+                <div style={{ fontSize: '20px', fontWeight: 'bold', color: theme.navy }}>{progress.total_status_changes}</div>
+              </div>
+              <div style={{ flex: '1 1 150px', padding: '10px 14px', backgroundColor: '#f8fafc', borderRadius: '6px', borderLeft: `4px solid ${theme.danger}` }}>
+                <div style={{ fontSize: '11px', color: theme.textMuted, fontWeight: 'bold' }}>Deletes</div>
+                <div style={{ fontSize: '20px', fontWeight: 'bold', color: theme.navy }}>{progress.total_deletes}</div>
+              </div>
+            </div>
+
+            {/* Per-supervisor cards (clickable) */}
+            {progress.supervisor_stats && progress.supervisor_stats.length > 0 && (
+              <div style={{ marginBottom: '4px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: theme.textMuted, marginBottom: '8px' }}>
+                  Supervisor-wise Breakdown (click a card to view full report)
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(220px, 1fr))', gap: '10px' }}>
+                  {progress.supervisor_stats.map((sup, idx) => (
+                    <div
+                      key={idx}
+                      onClick={() => {
+                        setSelectedSupervisor(sup);
+                        setSupDateFrom('');
+                        setSupDateTo('');
+                      }}
+                      style={{
+                        padding: '12px 14px',
+                        backgroundColor: '#f8fafc',
+                        borderRadius: '8px',
+                        borderLeft: `4px solid ${theme.navy}`,
+                        boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
+                        cursor: 'pointer',
+                        transition: 'transform 0.12s, box-shadow 0.12s'
+                      }}
+                      onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 4px 10px rgba(0,0,0,0.12)'; }}
+                      onMouseLeave={e => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = '0 1px 2px rgba(0,0,0,0.05)'; }}
+                    >
+                      <div style={{ fontSize: '13px', fontWeight: 'bold', color: theme.navy, marginBottom: '8px' }}>
+                        {sup.name || 'Unknown'}
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ color: theme.textMuted }}>Edits</span>
+                          <strong style={{ color: theme.blue }}>{sup.edits}</strong>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ color: theme.textMuted }}>Status Changes</span>
+                          <strong style={{ color: theme.warning }}>{sup.status_changes}</strong>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ color: theme.textMuted }}>Deletes</span>
+                          <strong style={{ color: theme.danger }}>{sup.deletes}</strong>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: `1px solid ${theme.border}`, paddingTop: '4px', marginTop: '4px' }}>
+                          <span style={{ color: theme.textMuted }}>Total</span>
+                          <strong style={{ color: theme.navy }}>{sup.edits + sup.status_changes + sup.deletes}</strong>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* SELECTED SUPERVISOR ACTIVITY MODAL */}
+      {selectedSupervisor && (
+        <div style={{
+          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+          backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex',
+          justifyContent: 'center', alignItems: 'center', zIndex: 10000, padding: '16px'
+        }}>
+          <div style={{
+            backgroundColor: 'white',
+            padding: isMobile ? '16px' : '24px',
+            borderRadius: '10px',
+            width: '100%',
+            maxWidth: '1100px',
+            maxHeight: '90vh',
+            overflowY: 'auto',
+            boxShadow: '0 10px 30px rgba(0,0,0,0.3)'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <h3 style={{ margin: 0, color: theme.navy }}>
+                {selectedSupervisor.name || 'Unknown'} — Activity Report
+              </h3>
+              <button onClick={() => setSelectedSupervisor(null)} style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer', color: theme.textMuted }}>✖</button>
+            </div>
+
+            {/* Supervisor mini summary */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginBottom: '16px' }}>
+              <div style={{ flex: '1 1 120px', padding: '8px 12px', backgroundColor: '#f8fafc', borderRadius: '6px', borderLeft: `4px solid ${theme.blue}` }}>
+                <div style={{ fontSize: '11px', color: theme.textMuted, fontWeight: 'bold' }}>Edits</div>
+                <div style={{ fontSize: '18px', fontWeight: 'bold', color: theme.navy }}>{selectedSupervisor.edits}</div>
+              </div>
+              <div style={{ flex: '1 1 120px', padding: '8px 12px', backgroundColor: '#f8fafc', borderRadius: '6px', borderLeft: `4px solid ${theme.warning}` }}>
+                <div style={{ fontSize: '11px', color: theme.textMuted, fontWeight: 'bold' }}>Status Changes</div>
+                <div style={{ fontSize: '18px', fontWeight: 'bold', color: theme.navy }}>{selectedSupervisor.status_changes}</div>
+              </div>
+              <div style={{ flex: '1 1 120px', padding: '8px 12px', backgroundColor: '#f8fafc', borderRadius: '6px', borderLeft: `4px solid ${theme.danger}` }}>
+                <div style={{ fontSize: '11px', color: theme.textMuted, fontWeight: 'bold' }}>Deletes</div>
+                <div style={{ fontSize: '18px', fontWeight: 'bold', color: theme.navy }}>{selectedSupervisor.deletes}</div>
+              </div>
+            </div>
+
+            {/* Date filters */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginBottom: '14px', alignItems: 'flex-end' }}>
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '2px' }}>From Date</label>
+                <input
+                  type="date"
+                  value={supDateFrom}
+                  onChange={e => setSupDateFrom(e.target.value)}
+                  style={{ padding: '6px 8px', borderRadius: '4px', border: `1px solid ${theme.border}`, fontSize: '12px' }}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 'bold', color: theme.textMuted, display: 'block', marginBottom: '2px' }}>To Date</label>
+                <input
+                  type="date"
+                  value={supDateTo}
+                  onChange={e => setSupDateTo(e.target.value)}
+                  style={{ padding: '6px 8px', borderRadius: '4px', border: `1px solid ${theme.border}`, fontSize: '12px' }}
+                />
+              </div>
+              <button
+                onClick={() => { setSupDateFrom(''); setSupDateTo(''); }}
+                style={{ padding: '6px 12px', backgroundColor: theme.blue, color: 'white', border: 'none', borderRadius: '4px', fontSize: '12px', fontWeight: 'bold', cursor: 'pointer' }}
+              >
+                Clear Dates
+              </button>
+            </div>
+
+            {/* Logs table */}
+            {supervisorLogs.length > 0 ? (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', minWidth: '700px' }}>
+                  <thead>
+                    <tr style={{ backgroundColor: '#f8fafc', textAlign: 'left', color: theme.textMuted }}>
+                      <th style={{ padding: '8px' }}>Date / Time (IST)</th>
+                      <th style={{ padding: '8px' }}>Record</th>
+                      <th style={{ padding: '8px' }}>Action</th>
+                      <th style={{ padding: '8px' }}>Status Change</th>
+                      <th style={{ padding: '8px' }}>Fields Changed</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {supervisorLogs.map(log => (
+                      <tr key={log.id} style={{ borderBottom: `1px solid ${theme.border}` }}>
+                        <td style={{ padding: '8px', whiteSpace: 'nowrap' }}>{log.timestamp_ist}</td>
+                        <td style={{ padding: '8px' }}>
+                          #{log.record_id} {log.shop_name ? `— ${log.shop_name}` : ''}
+                        </td>
+                        <td style={{ padding: '8px' }}>
+                          <span style={{
+                            padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold',
+                            backgroundColor:
+                              log.action_type === 'delete' ? '#fee2e2'
+                              : log.action_type === 'status_change' ? '#fef3c7'
+                              : '#dbeafe',
+                            color:
+                              log.action_type === 'delete' ? theme.danger
+                              : log.action_type === 'status_change' ? '#b45309'
+                              : theme.blue
+                          }}>
+                            {log.action_type === 'status_change' ? 'Status Change'
+                              : log.action_type === 'delete' ? 'Delete'
+                              : 'Edit'}
+                          </span>
+                        </td>
+                        <td style={{ padding: '8px' }}>
+                          {log.old_status || log.new_status
+                            ? `${log.old_status || '—'} → ${log.new_status || '—'}`
+                            : '—'}
+                        </td>
+                        <td style={{ padding: '8px', maxWidth: '300px' }}>
+                          {log.fields_changed && Object.keys(log.fields_changed).length > 0 ? (
+                            Object.entries(log.fields_changed).map(([field, change]) => (
+                              <div key={field} style={{ marginBottom: '2px' }}>
+                                <strong>{field}</strong>: {String(change.old ?? '')} → {String(change.new ?? '')}
+                              </div>
+                            ))
+                          ) : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p style={{ color: theme.textMuted, fontSize: '13px' }}>No activity in the selected date range.</p>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* VIEW ALL MODAL */}
       {viewUser && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 10000, padding: '16px' }}>
@@ -414,6 +689,7 @@ const handleDeleteUser = async () => {
           </div>
         </div>
       )}
+
       {/* DELETE CONFIRMATION MODAL */}
       {deleteTarget && (
         <div style={{
@@ -462,6 +738,7 @@ const handleDeleteUser = async () => {
           </div>
         </div>
       )}
+
       {/* CREATE ADMIN MODAL */}
       {showCreateModal && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 10000, padding: '16px' }}>
@@ -470,7 +747,6 @@ const handleDeleteUser = async () => {
               <h3 style={{ margin: 0, color: theme.navy }}>Add New Admin</h3>
               <button onClick={() => setShowCreateModal(false)} style={{ background: 'none', border: 'none', fontSize: '18px', cursor: 'pointer', color: theme.textMuted }}>✖</button>
             </div>
-
 
             {createErr && <div style={{ backgroundColor: '#fee2e2', color: theme.danger, padding: '10px', borderRadius: '6px', fontSize: '13px', marginBottom: '12px' }}>{createErr}</div>}
             {createMsg && <div style={{ backgroundColor: '#dcfce7', color: '#166534', padding: '10px', borderRadius: '6px', fontSize: '13px', marginBottom: '12px' }}>{createMsg}</div>}

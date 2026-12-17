@@ -13,7 +13,8 @@ export const FIELD_LABELS = {
   "wri": "WRI Score", "overall_pct": "Overall %", "base_class": "Base Class", "final_class": "Final Class", "action_priority": "Action Priority"
 };
 
-const FIELD_CHOICES = {
+export const FIELD_CHOICES = {
+
   "x2": {"1": "mohdsiraj", "2": "haadi_uddin20", "3": "manish_india", "4": "kaajpash", "5": "nagaraju1234", "6": "oyemahira00", "7": "bhavani5566", "8": "rathalavathsanthosh", "9": "mounika_shareindia", "10": "priyashareindia", "11": "esther_india", "12": "sirishareindia", "13": "sujithshareindia", "14": "azeemuddin", "15": "ranjith123", "16": "sampath06", "17": "sai_ganesh", "18": "bharath13", "19": "other"},
   "x3": {"1": "Mohammed Nazeem", "2": "K. Murali Mohan", "3": "V. Kranthi Kumar", "4": "Other"},
   "a1": {"1": "Tier 1: Slaughter site (slaughterhouse, slaughterhouse-attached market, or any stall", "2": "Tier 2: Wholesale market or cluster (5+ vendors), or poultry shop doing", "3": "Tier 3: Individual retail shop (including retail-only poultry)"},
@@ -145,6 +146,7 @@ const FIELD_CHOICES = {
   "l2": {"1": "No", "2": "Unknown", "3": "Yes"},
   "l4": {"1": "Yes (all fields)", "2": "Partial (some fields)", "3": "No", "4": "N/A (no incidents)"}
 };
+
 
 export const getReadableValue = (key, value) => {
   if (value === undefined || value === null || value === '') return '';
