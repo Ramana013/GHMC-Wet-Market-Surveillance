@@ -434,28 +434,29 @@ const getStatusStyle = (status) => {
     setSyncing(false);
   };
       const handleSendNotifications = async () => {
-    setSendingEmails(true);
-    try {
-      const token = localStorage.getItem('authToken');
-      const res = await axios.post('/api/send-sync-notifications/', {}, {
-        headers: { Authorization: `Token ${token}` }
-      });
-      setSyncMessage({
-        title: "Sync Emails Sent!",
-        created: res.data.emails_sent_for_records,
-        updated: res.data.skipped_no_email
-      });
-      fetchDashboardData();
-    } catch (err) {
-      setSyncMessage({
-        title: "Email Notification Failed",
-        created: 0,
-        updated: 0,
-        error: err.response?.data?.error || 'Failed to send notifications.'
-      });
-    }
-    setSendingEmails(false);
-  };
+  setSendingEmails(true);
+  try {
+    const token = localStorage.getItem('authToken');
+    const res = await axios.post('/api/send-sync-notifications/', {}, {
+      headers: { Authorization: `Token ${token}` }
+    });
+    setSyncMessage({
+      title: `Sync Emails Sent! (${res.data.emails_sent_for_records})`,
+      created: res.data.emails_sent_for_records,
+      updated: res.data.skipped_no_email,
+      error: res.data.remaining > 0 ? `Remaining: ${res.data.remaining} — click again to send next batch.` : null
+    });
+    fetchDashboardData();
+  } catch (err) {
+    setSyncMessage({
+      title: "Email Notification Failed",
+      created: 0,
+      updated: 0,
+      error: err.response?.data?.error || 'Failed to send notifications.'
+    });
+  }
+  setSendingEmails(false);
+};
 
   const handleExport = async (dataToExport) => {
     if (isExporting) return;

@@ -809,7 +809,9 @@ def send_sync_notifications(request):
     if not request.user.is_superuser and getattr(getattr(request.user, 'userprofile', None), 'role', '') != 'MANAGER':
         return Response({'error': 'Manager or Admin access only.'}, status=403)
 
-    unnotified = KoboSubmission.objects.filter(notified=False)
+    # Process in small batches per request to avoid OOM/timeouts
+    BATCH_SIZE = 25
+    unnotified = KoboSubmission.objects.filter(notified=False).order_by('id')[:BATCH_SIZE]
     sent_count = 0
     skipped_count = 0
 
@@ -826,13 +828,16 @@ def send_sync_notifications(request):
                 wards_data = json.load(f)
             break
 
+    total_targets = TargetShop.objects.all()
+    all_targets = list(total_targets)
+
     for sub in unnotified:
         x2 = str(sub.enumerator_id or '').strip()
         x3 = str(sub.zonal_officer or '').strip()
         enumerator_name = ENUMERATOR_CODES_INV.get(x2, '')
         supervisor_name = ZONAL_OFFICER_CODES_INV.get(x3, '')
 
-        # Resolve Zone / Circle / Ward same as dashboard
+        # Resolve Zone / Circle / Ward
         zone, ward, circle = "N/A", "N/A", "N/A"
         raw = sub.raw_data or {}
         try:
@@ -850,7 +855,7 @@ def send_sync_notifications(request):
                     zone, ward, circle = z or "N/A", w or "N/A", c or "N/A"
             if zone == "N/A" and sub.shop_name:
                 s_name = sub.shop_name.lower().strip()
-                for t in TargetShop.objects.all():
+                for t in all_targets:
                     t_name = (t.shop_name or "").lower().strip()
                     if t_name and s_name and (t_name in s_name or s_name in t_name):
                         zone = t.zone or "N/A"
@@ -862,7 +867,6 @@ def send_sync_notifications(request):
         except Exception:
             pass
 
-        # Find profiles (case-insensitive so no mismatch)
         enumerator_profile = UserProfile.objects.filter(
             display_name__iexact=enumerator_name
         ).select_related('user').first() if enumerator_name else None
@@ -878,6 +882,9 @@ def send_sync_notifications(request):
 
         if not email_recipients:
             skipped_count += 1
+            # mark as notified so we don't keep re-checking forever
+            sub.notified = True
+            sub.save(update_fields=['notified'])
             continue
 
         if sub.submission_time:
@@ -900,16 +907,37 @@ def send_sync_notifications(request):
             f"Synced At:      {synced_at_str}\n"
         )
 
-        send_email_async(subject, body, list(email_recipients))
-        sub.notified = True
-        sub.save(update_fields=['notified'])
-        sent_count += 1
+        # Send sequentially (no threads) to avoid OOM on Render
+        def _send_brevo_sync(subject, message, recipient_list):
+            api_key = os.environ.get('BREVO_API_KEY', '')
+            sender_email = os.environ.get('BREVO_SENDER_EMAIL', 'projectsoham2026@gmail.com')
+            sender_name = os.environ.get('BREVO_SENDER_NAME', 'GHMC Dashboard')
+            if not api_key or not recipient_list:
+                print("[EMAIL] Missing BREVO_API_KEY or recipients")
+                return
+            url = "https://api.brevo.com/v3/smtp/email"
+            headers = {
+                "accept": "application/json",
+                "content-type": "application/json",
+                "api-key": api_key,
+            }
+            for recipient in recipient_list:
+                try:
+                    res = requests.post(
+                        url,
+                        json={
+                            "sender": {"name": sender_name, "email": sender_email},
+                            "to": [{"email": recipient}],
+                            "subject": subject,
+                            "textContent": message,
+                        },
+                        headers=headers,
+                        timeout=10,
+                    )
+                    print(f"[EMAIL] Brevo response {res.status_code}: {res.text[:200]}")
+                except Exception as e:
+                    print(f"[EMAIL] Brevo request failed: {e}")
 
-    return Response({
-        'status': 'success',
-        'emails_sent_for_records': sent_count,
-        'skipped_no_email': skipped_count
-    })
 
 def get_admin_details_py(lat, lon, wards_data):
     if not lat or not lon or not wards_data or 'features' not in wards_data:
