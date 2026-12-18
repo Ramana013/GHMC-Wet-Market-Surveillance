@@ -1936,9 +1936,11 @@ def supervisor_delete_submission(request, record_id):
     sub.status = "deleted"
     sub.save()
 
-    # --- Audit log ---
+    # --- Audit log (always attempt, never fail the request) ---
     try:
         profile = getattr(request.user, "userprofile", None)
+        if profile is None:
+            profile = UserProfile.objects.filter(user=request.user).first()
         SupervisorActionLog.objects.create(
             record=sub,
             supervisor=profile,
@@ -1946,7 +1948,10 @@ def supervisor_delete_submission(request, record_id):
             old_status=old_status,
             new_status="deleted",
         )
+        print(f"[AUDIT LOG] delete logged record={record_id} supervisor={profile}")
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         print(f"[AUDIT LOG] Failed: {e}")
 
     out = {"status": "deleted", "record_id": record_id}
@@ -1975,11 +1980,21 @@ def admin_supervisor_progress(request):
         for field in (log.fields_changed or {}).keys():
             field_edit_counts[field] = field_edit_counts.get(field, 0) + 1
 
-    sup_map = defaultdict(lambda: {'edits': 0, 'status_changes': 0, 'deletes': 0, 'name': ''})
+    # Start with all supervisors so cards show even with 0 actions
+    sup_map = {}
+    for prof in UserProfile.objects.filter(role='SUPERVISOR').select_related('user'):
+        sup_map[prof.id] = {
+            'name': prof.display_name or prof.user.username,
+            'edits': 0,
+            'status_changes': 0,
+            'deletes': 0,
+        }
+
     for log in SupervisorActionLog.objects.select_related('supervisor__user'):
         key = log.supervisor_id
-        name = (log.supervisor.display_name if log.supervisor else 'Unknown')
-        sup_map[key]['name'] = name
+        if key not in sup_map:
+            name = (log.supervisor.display_name if log.supervisor else 'Unknown')
+            sup_map[key] = {'name': name, 'edits': 0, 'status_changes': 0, 'deletes': 0}
         if log.action_type == 'edit':
             sup_map[key]['edits'] += 1
         elif log.action_type == 'status_change':
@@ -2364,6 +2379,8 @@ def update_record(request, record_id):
     # 6. Audit log
     try:
         profile = getattr(request.user, "userprofile", None)
+        if profile is None:
+            profile = UserProfile.objects.filter(user=request.user).first()
         SupervisorActionLog.objects.create(
             record=obj,
             supervisor=profile,
@@ -2371,7 +2388,9 @@ def update_record(request, record_id):
             fields_changed=fields_changed,
             old_status=old_status,
             new_status=obj.status,
+            timestamp=timezone.now(),
         )
+        print(f"[AUDIT LOG] edit logged record={record_id} supervisor={profile} fields={len(fields_changed)}")
     except Exception as e:
         print(f"[AUDIT LOG] Failed: {e}")
 
