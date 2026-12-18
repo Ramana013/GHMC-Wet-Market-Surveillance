@@ -1936,11 +1936,9 @@ def supervisor_delete_submission(request, record_id):
     sub.status = "deleted"
     sub.save()
 
-    # --- Audit log (always attempt, never fail the request) ---
+    # --- Audit log ---
     try:
         profile = getattr(request.user, "userprofile", None)
-        if profile is None:
-            profile = UserProfile.objects.filter(user=request.user).first()
         SupervisorActionLog.objects.create(
             record=sub,
             supervisor=profile,
@@ -1948,16 +1946,14 @@ def supervisor_delete_submission(request, record_id):
             old_status=old_status,
             new_status="deleted",
         )
-        print(f"[AUDIT LOG] delete logged record={record_id} supervisor={profile}")
     except Exception as e:
-        import traceback
-        traceback.print_exc()
         print(f"[AUDIT LOG] Failed: {e}")
 
     out = {"status": "deleted", "record_id": record_id}
     if redcap_error:
         out["redcap_warning"] = redcap_error
     return Response(out)
+
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
