@@ -347,12 +347,13 @@ const getStatusStyle = (status) => {
   });
 
   // Dynamic dropdowns based on selected zone
-  const availableCircles = useMemo(() => {
-    if (filters.zone && ZONE_MAPPING[filters.zone]) {
-      return ZONE_MAPPING[filters.zone].circles;
+    const availableCircles = useMemo(() => {
+    const zone = filters.zone || fullDataFilters.zone;
+    if (zone && ZONE_MAPPING[zone]) {
+      return ZONE_MAPPING[zone].circles;
     }
     return [...new Set(Object.values(ZONE_MAPPING).flatMap(z => z.circles))].sort();
-  }, [filters.zone]);
+  }, [filters.zone, fullDataFilters.zone]);
 
   const dynamicEnumerators = useMemo(() => {
     return [...new Set(submissions.map(sub => sub.submitted_by).filter(Boolean))].sort();
@@ -362,15 +363,17 @@ const getStatusStyle = (status) => {
     return [...new Set(submissions.map(sub => sub.zonal_officer_name).filter(Boolean))].sort();
   }, [submissions]);
 
-  const availableWards = useMemo(() => {
-    if (filters.zone && filters.circle && ZONE_MAPPING[filters.zone] && ZONE_MAPPING[filters.zone].wardsByCircle && ZONE_MAPPING[filters.zone].wardsByCircle[filters.circle]) {
-      return ZONE_MAPPING[filters.zone].wardsByCircle[filters.circle];
+    const availableWards = useMemo(() => {
+    const zone = filters.zone || fullDataFilters.zone;
+    const circle = filters.circle || fullDataFilters.circle;
+    if (zone && circle && ZONE_MAPPING[zone] && ZONE_MAPPING[zone].wardsByCircle && ZONE_MAPPING[zone].wardsByCircle[circle]) {
+      return ZONE_MAPPING[zone].wardsByCircle[circle];
     }
-    if (filters.zone && ZONE_MAPPING[filters.zone]) {
-      return ZONE_MAPPING[filters.zone].wards;
+    if (zone && ZONE_MAPPING[zone]) {
+      return ZONE_MAPPING[zone].wards;
     }
     return [...new Set(Object.values(ZONE_MAPPING).flatMap(z => z.wards))].sort();
-  }, [filters.zone, filters.circle]);
+  }, [filters.zone, filters.circle, fullDataFilters.zone, fullDataFilters.circle]);
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth <= 768);
@@ -412,7 +415,7 @@ const getStatusStyle = (status) => {
     fetch('/ghmc-wards.geojson').then(res => res.json()).then(data => { setWardsData(data); setLoading(false); }).catch(() => setLoading(false));
   }, []);
 
-  useEffect(() => { setCurrentPage(1); }, [filters, activeTab]);
+    useEffect(() => { setCurrentPage(1); }, [filters, fullDataFilters, activeTab]);
 
   const handleSync = async () => {
     setSyncing(true);
@@ -666,24 +669,24 @@ const getStatusStyle = (status) => {
   };
 
 
-  // Filter for Full Data View
-  const filteredFullDataSubmissions = submissions.filter(sub => {
-  const matchStall = !fullDataFilters.stallId ||
-    String(sub.kobo_id).toLowerCase().includes(fullDataFilters.stallId.toLowerCase()) ||
-    String(sub.stall_id || '').toLowerCase().includes(fullDataFilters.stallId.toLowerCase());
-  const matchShop = !fullDataFilters.shopName ||
-    String(sub.shop_name || '').toLowerCase().includes(fullDataFilters.shopName.toLowerCase());
-  const matchZone = !fullDataFilters.zone || (sub.calculatedZone || '') === fullDataFilters.zone;
-  const matchCircle = !fullDataFilters.circle || (sub.calculatedCircle || '').toLowerCase().includes(fullDataFilters.circle.toLowerCase());
-  const matchWard = !fullDataFilters.ward || (sub.calculatedWard || '').toLowerCase().includes(fullDataFilters.ward.toLowerCase());
-  const matchOfficer = !fullDataFilters.officer || sub.zonal_officer_name === fullDataFilters.officer;
-  const matchEnumerator = !fullDataFilters.submittedBy || sub.submitted_by === fullDataFilters.submittedBy;
-  const matchRisk = !fullDataFilters.risk || (sub.risk_level || '').toLowerCase().includes(fullDataFilters.risk.toLowerCase());
-  const matchStatus = !fullDataFilters.status || (sub.status || 'submitted') === fullDataFilters.status;
-  const matchFrom = !fullDataFilters.dateFrom || (sub.date_of_assessment || '') >= fullDataFilters.dateFrom;
-  const matchTo = !fullDataFilters.dateTo || (sub.date_of_assessment || '') <= fullDataFilters.dateTo;
-  return matchStall && matchShop && matchZone && matchCircle && matchWard && matchOfficer && matchEnumerator && matchRisk && matchStatus && matchFrom && matchTo;
-});
+    // Filter for Full Data View — uses processedSubmissions so zone/circle/ward are calculated
+  const filteredFullDataSubmissions = processedSubmissions.filter(sub => {
+    const matchStall = !fullDataFilters.stallId ||
+      String(sub.kobo_id || '').toLowerCase().includes(fullDataFilters.stallId.toLowerCase()) ||
+      String(sub.stall_id || '').toLowerCase().includes(fullDataFilters.stallId.toLowerCase());
+    const matchShop = !fullDataFilters.shopName ||
+      String(sub.shop_name || '').toLowerCase().includes(fullDataFilters.shopName.toLowerCase());
+    const matchZone = !fullDataFilters.zone || (sub.calculatedZone || '') === fullDataFilters.zone;
+    const matchCircle = !fullDataFilters.circle || (sub.calculatedCircle || '').toLowerCase().includes(fullDataFilters.circle.toLowerCase());
+    const matchWard = !fullDataFilters.ward || (sub.calculatedWard || '').toLowerCase().includes(fullDataFilters.ward.toLowerCase());
+    const matchOfficer = !fullDataFilters.officer || sub.zonal_officer_name === fullDataFilters.officer;
+    const matchEnumerator = !fullDataFilters.submittedBy || sub.submitted_by === fullDataFilters.submittedBy;
+    const matchRisk = !fullDataFilters.risk || (sub.risk_level || '').toLowerCase().includes(fullDataFilters.risk.toLowerCase());
+    const matchStatus = !fullDataFilters.status || (sub.status || 'submitted') === fullDataFilters.status;
+    const matchFrom = !fullDataFilters.dateFrom || (sub.date_of_assessment || '') >= fullDataFilters.dateFrom;
+    const matchTo = !fullDataFilters.dateTo || (sub.date_of_assessment || '') <= fullDataFilters.dateTo;
+    return matchStall && matchShop && matchZone && matchCircle && matchWard && matchOfficer && matchEnumerator && matchRisk && matchStatus && matchFrom && matchTo;
+  });
 
    // ==========================================
   // FULL DATA VIEW MODAL
@@ -944,38 +947,59 @@ const getStatusStyle = (status) => {
           {canEditActions && (
             <td style={{ padding: '8px', display: 'flex', gap: '6px' }}>
               <button
-                onClick={() => {
-  setEditRecord(sub);
-  const fullEditFields = {};
-  COLUMN_ORDER.forEach(key => {
-    // Skip calculated/read-only fields and file uploads
-    if (
-      key === 'record_id' ||
-      key === 'x19' ||
-      key === 'x11a' ||
-      key.startsWith('score_') ||
-      key.startsWith('pts_') ||
-      key.startsWith('max_') ||
-      key.startsWith('pct_') ||
-      key.startsWith('risk_level_') ||
-      key.startsWith('rf') ||
-      ['wri', 'overall_pct', 'base_class', 'flag_count', 'class_step', 'action_priority', 'final_class'].includes(key)
-    ) {
-      return;
-    }
-    let val = getFieldValue(sub.raw_data, key);
-    if (val === '' || val === undefined) {
-      val = sub[key] !== undefined && sub[key] !== null ? sub[key] : '';
-    }
-    // Convert label -> code so <select> value matches option code
-    if (FIELD_CHOICES[key]) {
-      val = getChoiceCode(key, val);
-    }
-    fullEditFields[key] = val;
-  });
-  fullEditFields.status = sub.status || 'submitted';
-  setEditFields(fullEditFields);
-}}
+               onClick={() => {
+                  setEditRecord(sub);
+
+                  // Resolve zone / circle / ward using the same helper used in the table
+                  const details = getAdminDetails(sub.latitude, sub.longitude, sub.raw_data, sub.shop_name);
+                  const resolvedZone = details.zone || '';
+                  const resolvedCircle = details.circle || '';
+                  const resolvedWard = details.ward || '';
+
+                  const fullEditFields = {};
+                  COLUMN_ORDER.forEach(key => {
+                    // Skip calculated/read-only fields and file uploads
+                    if (
+                      key === 'record_id' ||
+                      key === 'x19' ||
+                      key === 'x11a' ||
+                      key.startsWith('score_') ||
+                      key.startsWith('pts_') ||
+                      key.startsWith('max_') ||
+                      key.startsWith('pct_') ||
+                      key.startsWith('risk_level_') ||
+                      key.startsWith('rf') ||
+                      ['wri', 'overall_pct', 'base_class', 'flag_count', 'class_step', 'action_priority', 'final_class'].includes(key)
+                    ) {
+                      return;
+                    }
+
+                    let val = getFieldValue(sub.raw_data, key);
+                    if (val === '' || val === undefined) {
+                      val = sub[key] !== undefined && sub[key] !== null ? sub[key] : '';
+                    }
+
+                    // Populate x6 / x7 / x8 from resolved admin details if empty
+                    if (key === 'x6' && (val === '' || val === undefined || val === 'N/A')) {
+                      val = resolvedZone;
+                    }
+                    if (key === 'x7' && (val === '' || val === undefined || val === 'N/A')) {
+                      val = resolvedCircle;
+                    }
+                    if (key === 'x8' && (val === '' || val === undefined || val === 'N/A')) {
+                      val = resolvedWard;
+                    }
+
+                    // Convert label -> code so <select> value matches option code
+                    if (FIELD_CHOICES[key]) {
+                      val = getChoiceCode(key, val);
+                    }
+                    fullEditFields[key] = val;
+                  });
+
+                  fullEditFields.status = sub.status || 'submitted';
+                  setEditFields(fullEditFields);
+                }}
                 style={{ padding: '4px 10px', backgroundColor: '#f59e0b', color: 'white', border: 'none', borderRadius: '4px', fontSize: '11px', cursor: 'pointer' }}
               >
                 Edit
@@ -1913,50 +1937,48 @@ const getStatusStyle = (status) => {
               {view6ZonesOnly && (
                  <div style={{ padding: isMobile ? '0 10px 10px 10px' : '0 15px 15px 15px', display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr 1fr', gap: '15px', flexShrink: 0, overflowX: 'auto' }}>
 
-                    {/* Panel 1: Risk Stratification */}
-                    <div style={{ backgroundColor: 'white', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', padding: '15px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
-                        <div style={{ backgroundColor: '#eff6ff', padding: '6px', borderRadius: '6px', color: theme.blue, flexShrink: 0 }}><IconTarget /></div>
-                        <h3 style={{ margin: 0, fontSize: '13px', color: theme.navy }}>Risk Stratification – Meaning & Range</h3>
-                      </div>
-                      <div style={{ overflowX: 'auto' }}>
-                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '10px', marginTop: '5px', minWidth: isMobile ? '280px' : 'auto' }}>
-                          <thead>
-                          <tr style={{ backgroundColor: '#2c3e50', color: 'white', textAlign: 'left', position: 'sticky', top: 0, zIndex: 2 }}>
-                            {canSeeStatus && <th style={{ padding: '10px', whiteSpace: 'nowrap' }}>Status</th>}
-                            {canSeeStatus && <th style={{ padding: '10px', whiteSpace: 'nowrap' }}>Actions</th>}
-                            {COLUMN_ORDER.map(key => (<th key={key} style={{ padding: '10px', whiteSpace: 'nowrap' }}>{FIELD_LABELS[key] || key}</th>))}
-                          </tr>
-                        </thead>
-                          <tbody>
-                            <tr style={{ borderBottom: `1px solid ${theme.border}` }}>
-                              <td style={{ padding: '4px 0', fontWeight: 'bold', color: theme.success }}>Low</td>
-                              <td style={{ padding: '4px 0', color: theme.textMuted }}>&lt; 25%</td>
-                              <td style={{ padding: '4px 0', color: theme.textMuted }}>Standard practices</td>
-                              <td style={{ padding: '4px 0', fontWeight: 'bold', textAlign: 'right' }}>{lowRiskCount}</td>
-                            </tr>
-                            <tr style={{ borderBottom: `1px solid ${theme.border}` }}>
-                              <td style={{ padding: '4px 0', fontWeight: 'bold', color: theme.warning }}>Moderate</td>
-                              <td style={{ padding: '4px 0', color: theme.textMuted }}>25 - 49%</td>
-                              <td style={{ padding: '4px 0', color: theme.textMuted }}>Targeted improvements</td>
-                              <td style={{ padding: '4px 0', fontWeight: 'bold', textAlign: 'right' }}>{moderateRiskCount}</td>
-                            </tr>
-                            <tr style={{ borderBottom: `1px solid ${theme.border}` }}>
-                              <td style={{ padding: '4px 0', fontWeight: 'bold', color: theme.danger }}>High</td>
-                              <td style={{ padding: '4px 0', color: theme.textMuted }}>50 - 74%</td>
-                              <td style={{ padding: '4px 0', color: theme.textMuted }}>Priority intervention</td>
-                              <td style={{ padding: '4px 0', fontWeight: 'bold', textAlign: 'right' }}>{highRiskCount - veryHighRiskCount}</td>
-                            </tr>
-                            <tr>
-                              <td style={{ padding: '4px 0', fontWeight: 'bold', color: '#800000' }}>Very High</td>
-                              <td style={{ padding: '4px 0', color: theme.textMuted }}>&gt; 75%</td>
-                              <td style={{ padding: '4px 0', color: theme.textMuted }}>Urgent action</td>
-                              <td style={{ padding: '4px 0', fontWeight: 'bold', textAlign: 'right' }}>{veryHighRiskCount}</td>
-                            </tr>
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
+                        {/* Panel 1: Risk Stratification */}
+<div style={{ backgroundColor: 'white', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', padding: '15px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+    <div style={{ backgroundColor: '#eff6ff', padding: '6px', borderRadius: '6px', color: theme.blue, flexShrink: 0 }}>
+      <IconTarget />
+    </div>
+    <h3 style={{ margin: 0, fontSize: '13px', color: theme.navy }}>
+      Risk Stratification – Meaning & Range
+    </h3>
+  </div>
+
+  <div style={{ overflowX: 'auto' }}>
+    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '10px', marginTop: '5px' }}>
+      <tbody>
+        <tr style={{ borderBottom: `1px solid ${theme.border}` }}>
+          <td style={{ padding: '4px 0', fontWeight: 'bold', color: theme.success, whiteSpace: 'nowrap' }}>Low</td>
+          <td style={{ padding: '4px 0', color: theme.textMuted, whiteSpace: 'nowrap' }}>&lt; 25%</td>
+          <td style={{ padding: '4px 0', color: theme.textMuted }}>Standard practices</td>
+          <td style={{ padding: '4px 0', fontWeight: 'bold', textAlign: 'right' }}>{lowRiskCount}</td>
+        </tr>
+        <tr style={{ borderBottom: `1px solid ${theme.border}` }}>
+          <td style={{ padding: '4px 0', fontWeight: 'bold', color: theme.warning, whiteSpace: 'nowrap' }}>Moderate</td>
+          <td style={{ padding: '4px 0', color: theme.textMuted, whiteSpace: 'nowrap' }}>25 - 49%</td>
+          <td style={{ padding: '4px 0', color: theme.textMuted }}>Targeted improvements</td>
+          <td style={{ padding: '4px 0', fontWeight: 'bold', textAlign: 'right' }}>{moderateRiskCount}</td>
+        </tr>
+        <tr style={{ borderBottom: `1px solid ${theme.border}` }}>
+          <td style={{ padding: '4px 0', fontWeight: 'bold', color: theme.danger, whiteSpace: 'nowrap' }}>High</td>
+          <td style={{ padding: '4px 0', color: theme.textMuted, whiteSpace: 'nowrap' }}>50 - 74%</td>
+          <td style={{ padding: '4px 0', color: theme.textMuted }}>Priority intervention</td>
+          <td style={{ padding: '4px 0', fontWeight: 'bold', textAlign: 'right' }}>{highRiskCount - veryHighRiskCount}</td>
+        </tr>
+        <tr>
+          <td style={{ padding: '4px 0', fontWeight: 'bold', color: '#800000', whiteSpace: 'nowrap' }}>Very High</td>
+          <td style={{ padding: '4px 0', color: theme.textMuted, whiteSpace: 'nowrap' }}>&gt; 75%</td>
+          <td style={{ padding: '4px 0', color: theme.textMuted }}>Urgent action</td>
+          <td style={{ padding: '4px 0', fontWeight: 'bold', textAlign: 'right' }}>{veryHighRiskCount}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
 
                                                            {/* Panel 2: High-Risk Interventions In Zones */}
                     <div style={{ backgroundColor: 'white', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', padding: '15px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
