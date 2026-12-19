@@ -93,6 +93,45 @@ class CustomAuthToken(ObtainAuthToken):
             'is_superuser': user.is_superuser,
         })
 
+
+def _send_brevo_sync(subject, message, recipient_list):
+    api_key = os.environ.get('BREVO_API_KEY', '')
+    sender_email = os.environ.get('BREVO_SENDER_EMAIL', 'projectsoham2026@gmail.com')
+    sender_name = os.environ.get('BREVO_SENDER_NAME', 'GHMC Dashboard')
+    if not api_key or not recipient_list:
+        print("[EMAIL] Missing BREVO_API_KEY or recipients")
+        return False
+    url = "https://api.brevo.com/v3/smtp/email"
+    headers = {
+        "accept": "application/json",
+        "content-type": "application/json",
+        "api-key": api_key,
+    }
+    all_ok = True
+    for recipient in recipient_list:
+        try:
+            res = requests.post(
+                url,
+                json={
+                    "sender": {"name": sender_name, "email": sender_email},
+                    "to": [{"email": recipient}],
+                    "subject": subject,
+                    "textContent": message,
+                },
+                headers=headers,
+                timeout=10,
+            )
+            print(f"[EMAIL] Brevo response {res.status_code}: {res.text[:200]}")
+            if res.status_code >= 400:
+                all_ok = False
+        except Exception as e:
+            all_ok = False
+            print(f"[EMAIL] Brevo request failed: {e}")
+    return all_ok
+
+
+
+
 # --- 2. REGISTRATION ---
 @csrf_exempt
 @api_view(['POST'])
@@ -164,29 +203,9 @@ def register_user(request):
                     f"----------------------------\n\n"
                     f"Please log in to the dashboard (User Approvals tab) to Approve or Reject this request."
                 )
-                send_email_async(subject, message, list(admin_emails))
+                _send_brevo_sync(subject, message, list(admin_emails))
         except Exception as email_err:
             print(f"Admin notification email error: {email_err}")
-
-            reg_time_str = timezone.localtime(registered_at).strftime('%d-%m-%Y %H:%M:%S')
-
-            if manager_emails:
-                subject = "GHMC Dashboard Registration Request"
-                message = (
-                    f"Hello Manager,\n\n"
-                    f"A new user has requested access to the GHMC Dashboard (Project Soham).\n\n"
-                    f"--- Registration Details ---\n"
-                    f"Username:      {username}\n"
-                    f"Display Name:  {display_name}\n"
-                    f"Email:         {email}\n"
-                    f"Role:          {role}\n"
-                    f"Registered At: {reg_time_str}\n"
-                    f"----------------------------\n\n"
-                    f"Please log in to the dashboard (User Approvals tab) or Django Admin to Approve or Reject this request."
-                )
-                send_email_async(subject, message, list(manager_emails))
-        except Exception as email_err:
-            print(f"Manager notification email error: {email_err}")
 
         return Response({'status': 'success', 'message': 'Registered. Wait for admin approval.'}, status=201)
 
@@ -308,7 +327,7 @@ def approve_user(request, profile_id):
                 f"Role: {p.role}\n\n"
                 f"Regards,\nProject Soham Team"
             )
-            send_email_async(subject, message, [p.user.email.strip()])
+            _send_brevo_sync(subject, message, [p.user.email.strip()])
     except Exception as email_err:
         print(f"Approval email error: {email_err}")
 
@@ -339,7 +358,7 @@ def reject_user(request, profile_id):
                 f"If you believe this is a mistake, please contact your administrator.\n\n"
                 f"Regards,\nProject Soham Team"
             )
-            send_email_async(subject, message, [user_email])
+            _send_brevo_sync(subject, message, [user_email])
     except Exception as email_err:
         print(f"Rejection email error: {email_err}")
 
@@ -802,37 +821,6 @@ def ray_casting(lon, lat, poly_coords):
 
 
 
-def _send_brevo_sync(subject, message, recipient_list):
-    """Send email synchronously via Brevo (no thread)."""
-    api_key = os.environ.get('BREVO_API_KEY', '')
-    sender_email = os.environ.get('BREVO_SENDER_EMAIL', 'projectsoham2026@gmail.com')
-    sender_name = os.environ.get('BREVO_SENDER_NAME', 'GHMC Dashboard')
-    if not api_key or not recipient_list:
-        print("[EMAIL] Missing BREVO_API_KEY or recipients")
-        return
-    url = "https://api.brevo.com/v3/smtp/email"
-    headers = {
-        "accept": "application/json",
-        "content-type": "application/json",
-        "api-key": api_key,
-    }
-    for recipient in recipient_list:
-        try:
-            res = requests.post(
-                url,
-                json={
-                    "sender": {"name": sender_name, "email": sender_email},
-                    "to": [{"email": recipient}],
-                    "subject": subject,
-                    "textContent": message,
-                },
-                headers=headers,
-                timeout=10,
-            )
-            print(f"[EMAIL] Brevo response {res.status_code}: {res.text[:200]}")
-        except Exception as e:
-            print(f"[EMAIL] Brevo request failed: {e}")
-
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
@@ -956,11 +944,13 @@ def send_sync_notifications(request):
             )
 
             print(f"[DEBUG SEND] record={sub.kobo_id} recipients={list(email_recipients)}")
-            _send_brevo_sync(subject, body, list(email_recipients))
-            sub.notified = True
-            sub.save(update_fields=['notified'])
-            sent_count += 1
-
+            ok = _send_brevo_sync(subject, body, list(email_recipients))
+            if ok:
+                sub.notified = True
+                sub.save(update_fields=['notified'])
+                sent_count += 1
+            else:
+                skipped_count += 1
         remaining = KoboSubmission.objects.filter(notified=False).count()
 
         return Response({
@@ -1561,7 +1551,7 @@ def redcap_trigger(request):
     try:
         record_id = request.POST.get('record') or request.POST.get('record_id') or ''
         instrument = request.POST.get('instrument', '')
-        print(f"[REDCAP TRIGGER] record={record_id} instrument={instrument}")
+        print(f"[REDCAP TRIGGER] raw POST={dict(request.POST)}")
 
         if not record_id:
             return JsonResponse({"status": "ignored", "reason": "no record_id"}, status=200)
@@ -1939,6 +1929,8 @@ def supervisor_delete_submission(request, record_id):
     # --- Audit log ---
     try:
         profile = getattr(request.user, "userprofile", None)
+        if profile is None:
+            profile = UserProfile.objects.filter(user=request.user).first()
         SupervisorActionLog.objects.create(
             record=sub,
             supervisor=profile,
@@ -1946,7 +1938,10 @@ def supervisor_delete_submission(request, record_id):
             old_status=old_status,
             new_status="deleted",
         )
+        print(f"[AUDIT LOG] delete logged record={record_id} supervisor={profile}")
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         print(f"[AUDIT LOG] Failed: {e}")
 
     out = {"status": "deleted", "record_id": record_id}
@@ -1986,11 +1981,13 @@ def admin_supervisor_progress(request):
             'deletes': 0,
         }
 
+    # Only count logs whose supervisor is an existing SUPERVISOR profile.
+    # Prevents phantom cards for orphan/NULL/deleted supervisor ids.
+    valid_sup_ids = set(sup_map.keys())
     for log in SupervisorActionLog.objects.select_related('supervisor__user'):
         key = log.supervisor_id
-        if key not in sup_map:
-            name = (log.supervisor.display_name if log.supervisor else 'Unknown')
-            sup_map[key] = {'name': name, 'edits': 0, 'status_changes': 0, 'deletes': 0}
+        if key is None or key not in valid_sup_ids:
+            continue
         if log.action_type == 'edit':
             sup_map[key]['edits'] += 1
         elif log.action_type == 'status_change':

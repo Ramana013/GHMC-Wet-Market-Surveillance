@@ -339,6 +339,8 @@ const getStatusStyle = (status) => {
   const [view6ZonesOnly, setView6ZonesOnly] = useState(false);
   const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' ? window.innerWidth <= 768 : false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [mobileFullFiltersOpen, setMobileFullFiltersOpen] = useState(false);
+
 
 
   const [filters, setFilters] = useState({
@@ -777,7 +779,8 @@ const getStatusStyle = (status) => {
     };
 
         return (
-      <div style={{ padding: isMobile ? '10px' : '20px', backgroundColor: '#f9f9f9', height: '100vh', display: 'flex', flexDirection: 'column', fontFamily: 'Arial, sans-serif', overflow: 'hidden' }}>
+            <div className="full-data-modal" style={{ padding: isMobile ? '10px' : '20px', backgroundColor: '#f9f9f9', height: isMobile ? '100vh' : '100vh', maxWidth: '100vw', display: 'flex', flexDirection: 'column', fontFamily: 'Arial, sans-serif', overflow: 'hidden' }}>
+
         {toastMessage && (
           <div
             style={{
@@ -812,11 +815,31 @@ const getStatusStyle = (status) => {
             <button onClick={() => setShowFullData(false)} style={{ padding: '10px 20px', backgroundColor: '#e74c3c', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>✖ Close</button>
           </div>
         </div>
+        {/* Mobile-only filter toggle */}
+{isMobile && (
+  <button
+    onClick={() => setMobileFullFiltersOpen(v => !v)}
+    style={{
+      marginBottom: 10,
+      padding: '8px 12px',
+      backgroundColor: '#2563eb',
+      color: '#fff',
+      border: 'none',
+      borderRadius: 4,
+      fontWeight: 'bold',
+      fontSize: 12,
+      alignSelf: 'flex-start'
+    }}
+  >
+    {mobileFullFiltersOpen ? 'Hide Filters' : 'Show Filters'}
+  </button>
+)}
 
                 <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: '16px', flex: 1, minHeight: 0, alignItems: 'stretch' }}>
                     {/* LEFT FILTER SIDEBAR */}
-          <div style={{ width: isMobile ? '100%' : '260px', backgroundColor: 'white', padding: '15px', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', flexShrink: 0, display: 'flex', flexDirection: 'column', maxHeight: '100%', overflowY: 'auto' }}>
-            <h3 style={{ margin: '0 0 10px 0', fontSize: '13px', color: theme.navy }}>Filters</h3>
+                    {(!isMobile || mobileFullFiltersOpen) && (
+                    <div className="full-data-filters" style={{ width: isMobile ? '100%' : '260px', backgroundColor: 'white', padding: '15px', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', flexShrink: 0, display: 'flex', flexDirection: 'column', maxHeight: '100%', overflowY: 'auto' }}>
+                <h3 style={{ margin: '0 0 10px 0', fontSize: '13px', color: theme.navy }}>Filters</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
 
               <div>
@@ -903,11 +926,12 @@ const getStatusStyle = (status) => {
 
               <button onClick={() => setFullDataFilters({ status: '', zone: '', circle: '', ward: '', stallId: '', shopName: '', dateFrom: '', dateTo: '', officer: '', submittedBy: '', risk: '' })} style={{ padding: '7px', backgroundColor: theme.blue, color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', fontSize: '12px' }}>Reset Filters</button>
             </div>
-          </div>
+            </div>
+            )}
 
           {/* TABLE WITH ALL ORIGINAL COLUMNS */}
                     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-            <div style={{ flex: 1, overflow: 'auto', backgroundColor: 'white', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', minHeight: 0 }}>
+                <div className="full-data-table-wrap" style={{ flex: 1, overflow: 'auto', backgroundColor: 'white', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', minHeight: 0 }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: isMobile ? '10px' : '12px' }}>
   <thead>
         <tr style={{ backgroundColor: '#2c3e50', color: 'white', textAlign: 'left', position: 'sticky', top: 0, zIndex: 2 }}>
@@ -1042,7 +1066,7 @@ const getStatusStyle = (status) => {
 
             {/* Pagination */}
                         {/* Pagination */}
-            <div style={{ marginTop: '15px', display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? '10px' : '0', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
+                <div className="full-data-pagination" style={{ marginTop: '15px', display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? '10px' : '0', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
               <span style={{ fontSize: '13px', color: '#64748b' }}>
                 Showing {filteredFullDataSubmissions.length > 0 ? indexOfFirstFullDataItem + 1 : 0} - {Math.min(indexOfLastFullDataItem, filteredFullDataSubmissions.length)} of {filteredFullDataSubmissions.length} records
               </span>
