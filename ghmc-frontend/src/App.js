@@ -835,10 +835,10 @@ const getStatusStyle = (status) => {
   </button>
 )}
 
-                <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: '16px', flex: 1, minHeight: 0, alignItems: 'stretch' }}>
+<div className="full-data-content" style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: '16px', flex: 1, minHeight: 0, alignItems: 'stretch', overflow: isMobile ? 'hidden' : 'visible' }}>
                     {/* LEFT FILTER SIDEBAR */}
                     {(!isMobile || mobileFullFiltersOpen) && (
-                    <div className="full-data-filters" style={{ width: isMobile ? '100%' : '260px', backgroundColor: 'white', padding: '15px', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', flexShrink: 0, display: 'flex', flexDirection: 'column', maxHeight: '100%', overflowY: 'auto' }}>
+<div className="full-data-filters" style={{ width: isMobile ? '100%' : '260px', backgroundColor: 'white', padding: '15px', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', flexShrink: 0, display: 'flex', flexDirection: 'column', maxHeight: isMobile ? '30vh' : '100%', overflowY: 'auto' }}>
                 <h3 style={{ margin: '0 0 10px 0', fontSize: '13px', color: theme.navy }}>Filters</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
 
@@ -930,7 +930,7 @@ const getStatusStyle = (status) => {
             )}
 
           {/* TABLE WITH ALL ORIGINAL COLUMNS */}
-                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+                    <div className="full-data-right" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: isMobile ? 'hidden' : 'visible' }}>
                 <div className="full-data-table-wrap" style={{ flex: 1, overflow: 'auto', backgroundColor: 'white', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', minHeight: 0 }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: isMobile ? '10px' : '12px' }}>
   <thead>
